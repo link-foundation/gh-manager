@@ -62,5 +62,9 @@
     "win": {
       "target": "nsis"
     }
+  },
+  "overrides": {
+    "plist": "^5.1.3",
+    "tar": "^8.1.12"
   }
 }
