@@ -43,7 +43,7 @@ npm i -g @link-foundation/gh-manager
 gh-manager --version
 ```
 
-Node.js 20 or newer, plus a browser you already have. The session is an
+Node.js 22.24.x or Node.js 24 and newer, plus a browser you already have. The session is an
 installed Chrome started by
 [browser-commander](https://www.npmjs.com/package/browser-commander) with a
 dedicated `--user-data-dir`; `--channel msedge|brave|chromium` picks another

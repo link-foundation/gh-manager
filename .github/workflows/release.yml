@@ -329,7 +329,13 @@ jobs:
 
       - name: Install dependencies (Node.js)
         if: matrix.runtime == 'node'
-        run: npm install
+        run: npm ci --ignore-scripts
+
+      - name: Smoke test browser and SQLite without install scripts
+        if: matrix.runtime == 'node' && matrix.os == 'ubuntu-latest'
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
+        run: node scripts/smoke-browser.mjs
 
       - name: Run tests (Node.js)
         if: matrix.runtime == 'node'
