@@ -12,7 +12,6 @@ import { createHash } from 'node:crypto';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
 import { createRepoManager } from '../github/repos.js';
-import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
 import { ProtectionApi } from './api.js';
 import { sameValue } from './policy.js';
 import {
@@ -126,11 +125,11 @@ function chooseTarget(rulesets, { policy, plan, effectiveRules, rulesetId }) {
 }
 
 class RulesetDrift {
-  constructor({ rest, log, verificationTimeout, repos }) {
-    this.api = new ProtectionApi({ rest, log });
+  constructor(options) {
+    const { rest, log, repos } = options;
+    this.api = new ProtectionApi(options);
     this.repos = repos ?? createRepoManager({ rest, log });
     this.log = log;
-    this.verificationTimeout = verificationTimeout ?? VERIFICATION_TIMEOUT_MS;
   }
 
   async read(plan, source, read) {
@@ -599,15 +598,6 @@ class RulesetDrift {
     return plan;
   }
 
-  verify(read, accept, description) {
-    return confirmUntil({
-      read,
-      accept,
-      timeout: this.verificationTimeout,
-      description,
-    });
-  }
-
   async checkDefault(plan) {
     const refs = plan.policy.conditions.ref_name;
     if (
@@ -661,8 +651,8 @@ class RulesetDrift {
 
   async readBack(plan, id, document) {
     const base = this.api.base({ repo: plan.repo });
-    const saved = await this.verify(
-      () => this.api.send(`${base}/${id}`),
+    const saved = await this.api.verify(
+      (signal) => this.api.send(`${base}/${id}`, { signal }),
       (value) => rulesetContains(value, plan.after),
       `the saved ruleset ${id}`
     );
@@ -670,8 +660,8 @@ class RulesetDrift {
     const policy = scopedPolicy(document);
     const expected = desiredChecks(policy);
     const pending = new Set(plan.projected?.unsatisfied ?? []);
-    const effective = await this.verify(
-      () => this.api.pages(branchPath),
+    const effective = await this.api.verify(
+      (signal) => this.api.pages(branchPath, signal),
       (rules) => {
         const now = compareChecks(
           expected,

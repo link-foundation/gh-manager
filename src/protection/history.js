@@ -49,8 +49,9 @@ export async function verifyHistory(manager, entry, replacement, ref) {
     );
   }
   const base = `${repoPath(entry.repo)}/rules/branches`;
-  const rules = await manager.verify(
-    () => manager.api.pages(`${base}/${encodeURIComponent(branch)}`),
+  const rules = await manager.api.verify(
+    (signal) =>
+      manager.api.pages(`${base}/${encodeURIComponent(branch)}`, signal),
     (items) => {
       const own = items.filter((rule) => rule.ruleset_id === replacement.id);
       return replacement.after.rules.every((wanted) =>
@@ -72,8 +73,8 @@ export async function verifyHistory(manager, entry, replacement, ref) {
   }
   const other =
     branch === 'gh-manager-probe' ? 'gh-manager-other' : 'gh-manager-probe';
-  await manager.verify(
-    () => manager.api.pages(`${base}/${other}`),
+  await manager.api.verify(
+    (signal) => manager.api.pages(`${base}/${other}`, signal),
     (items) =>
       !items.some(
         (rule) => activeRule(rule) && rule.ruleset_id === replacement.id

@@ -1,27 +1,38 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
+import { redactLine } from '../github/discovery.js';
+import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
+import { bounded } from './deadline.js';
 import { repoPath } from '../github/rest.js';
 
 export class ProtectionApiError extends CliError {
   constructor(response, path) {
-    const detail = String(response.body?.message ?? 'Request failed').slice(
-      0,
-      500
-    );
+    const detail = redactLine(
+      String(response.body?.message ?? 'Request failed')
+    ).slice(0, 500);
+    const limited =
+      response.status === 429 ||
+      (response.status === 403 &&
+        (response.remaining === '0' ||
+          response.retryAfter ||
+          /rate limit|abuse/i.test(detail)));
     const org = path.startsWith('/orgs/');
     const permission = org
       ? 'Organization rulesets need org admin access and admin:org scope. A 404 can hide missing permissions; run gh auth refresh -s admin:org or inspect organization Settings > Rules with your browser session.'
       : 'Repository rulesets and branch protection need repository Administration write permission (repository admin; repo scope for private repositories).';
     const capability =
+      !limited &&
       org &&
       [403, 422].includes(response.status) &&
       /upgrade|GitHub Team|not available.*plan/i.test(detail);
     const scopeFailure =
-      !capability && [401, 403, 404].includes(response.status);
-    const hint = capability
-      ? 'Organization rulesets require a plan upgrade. Select --per-repository explicitly for local rulesets.'
-      : scopeFailure
-        ? permission
-        : '';
+      !limited && !capability && [401, 403, 404].includes(response.status);
+    const hint = limited
+      ? 'Rate limited. Wait for the GitHub rate limit to reset.'
+      : capability
+        ? 'Organization rulesets require a plan upgrade. Select --per-repository explicitly for local rulesets.'
+        : scopeFailure
+          ? permission
+          : '';
     super(
       `GitHub HTTP ${response.status} for ${path}: ${detail}. ${hint}`,
       scopeFailure ? EXIT_CODES.AUTH : EXIT_CODES.FAILURE
@@ -34,16 +45,46 @@ export class ProtectionApiError extends CliError {
       [403, 404].includes(response.status) ||
       (response.status === 422 &&
         /upgrade|plan|not available|not supported|not enabled/i.test(detail));
-    if (/rate limit|abuse|secondary rate/i.test(detail)) {
+    if (limited) {
+      this.rateLimited = true;
       this.unavailable = false;
     }
   }
 }
 
 export class ProtectionApi {
-  constructor({ rest, log }) {
+  constructor({
+    rest,
+    log,
+    signal,
+    verificationTimeout = VERIFICATION_TIMEOUT_MS,
+    requestTimeout = VERIFICATION_TIMEOUT_MS,
+  }) {
+    if (!Number.isFinite(verificationTimeout) || verificationTimeout < 0) {
+      throw new CliError(
+        'Verification timeout must be a finite nonnegative duration.',
+        EXIT_CODES.USAGE
+      );
+    }
+    this.signal = signal;
+    this.verificationTimeout = verificationTimeout;
+    this.requestTimeout = requestTimeout;
+    if (!Number.isFinite(requestTimeout) || requestTimeout <= 0) {
+      throw new CliError(
+        'Request timeout must be positive and finite.',
+        EXIT_CODES.USAGE
+      );
+    }
     this.rest = rest;
     this.log = log;
+  }
+
+  verify(read, accept, description) {
+    const timeout = this.verificationTimeout;
+    // Zero means a single immediate read, still bounded if the adapter stalls.
+    return bounded(this.signal, timeout || 50, description, (signal) =>
+      confirmUntil({ read: () => read(signal), accept, timeout, description })
+    );
   }
 
   async send(path, options = {}, allowNotFound = false) {
@@ -54,7 +95,12 @@ export class ProtectionApi {
       );
     }
     this.log?.debug(`${options.method ?? 'GET'} ${path}`);
-    const response = await this.rest.send(path, options);
+    const response = await bounded(
+      options.signal ?? this.signal,
+      this.requestTimeout,
+      path,
+      (signal) => this.rest.send(path, { ...options, signal })
+    );
     if (allowNotFound && response.status === 404) {
       return null;
     }
@@ -74,21 +120,38 @@ export class ProtectionApi {
         ['FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND'].includes(error.type)
       );
       throw new CliError(
-        `GitHub GraphQL: ${result?.errors?.[0]?.message ?? 'missing data'}`,
+        `GitHub GraphQL: ${redactLine(result?.errors?.[0]?.message ?? 'missing data')}`,
         denied ? EXIT_CODES.AUTH : EXIT_CODES.FAILURE
       );
     }
     return result.data;
   }
 
-  async pages(path) {
+  async pages(path, signal) {
     const result = [];
+    const seen = new Set();
+    const fullPages = new Set();
     for (let page = 1; ; page++) {
       const batch = await this.send(
-        `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`
+        `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
+        { signal }
       );
       if (!Array.isArray(batch)) {
         throw new CliError(`Unexpected GitHub list response for ${path}.`);
+      }
+      if (batch.length >= 100) {
+        const key = JSON.stringify(batch);
+        if (fullPages.has(key)) {
+          throw new CliError(`Repeated page in GitHub list for ${path}.`);
+        }
+        fullPages.add(key);
+      }
+      for (const item of batch) {
+        const key = item.id ?? item.full_name ?? item.name;
+        if (key !== undefined && seen.has(key)) {
+          throw new CliError(`Duplicate identity in GitHub list for ${path}.`);
+        }
+        seen.add(key);
       }
       result.push(...batch);
       if (batch.length < 100) {
@@ -108,13 +171,25 @@ export class ProtectionApi {
     const summaries = await this.pages(
       `${base}${scope.org ? '' : '?includes_parents=true'}`
     );
-    return Promise.all(
-      summaries.map((summary) =>
-        this.send(
-          `${base}/${summary.id}${scope.org ? '' : '?includes_parents=true'}`
-        )
-      )
-    );
+    const details = [];
+    for (const summary of summaries) {
+      if (!Number.isSafeInteger(summary.id)) {
+        throw new CliError('Missing ruleset identity.');
+      }
+      const rule = await this.send(
+        `${base}/${summary.id}${scope.org ? '' : '?includes_parents=true'}`
+      );
+      if (
+        rule?.id !== summary.id ||
+        rule.name !== summary.name ||
+        rule.source !== summary.source ||
+        rule.source_type !== summary.source_type
+      ) {
+        throw new CliError('Inconsistent GitHub ruleset detail.');
+      }
+      details.push(rule);
+    }
+    return details;
   }
 
   async repositories(target) {

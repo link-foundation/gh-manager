@@ -95,7 +95,7 @@ export function createRestClient({
    * @param {any} [options.body] - JSON body to send
    * @returns {Promise<{status: number, ok: boolean, body: any}>} Response
    */
-  async function send(apiPath, { method = 'GET', body = null } = {}) {
+  async function send(apiPath, { method = 'GET', body = null, signal } = {}) {
     const headers = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
@@ -113,12 +113,19 @@ export function createRestClient({
     const response = await fetchImpl(`${baseUrl}${apiPath}`, {
       method,
       headers,
+      signal,
       ...(body === null ? {} : { body: JSON.stringify(body) }),
     });
 
     return {
       status: response.status,
       ok: Boolean(response.ok),
+      ...(response.ok
+        ? {}
+        : {
+            retryAfter: response.headers?.get?.('retry-after'),
+            remaining: response.headers?.get?.('x-ratelimit-remaining'),
+          }),
       body: await readBody(response),
     };
   }

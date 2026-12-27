@@ -1,6 +1,5 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
-import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
 import {
   defaultRef,
   verifyHistory,
@@ -41,6 +40,7 @@ function validateTarget(target) {
 function failure(error) {
   return {
     action: 'failed',
+    ...(error.rateLimited ? { rateLimited: true } : {}),
     ...(error.capability ? { capability: error.capability } : {}),
     reason: error.message,
     exitCode: error.exitCode ?? EXIT_CODES.FAILURE,
@@ -50,17 +50,6 @@ function failure(error) {
 class ProtectionManager {
   constructor(options) {
     this.api = new ProtectionApi(options);
-    this.verificationTimeout =
-      options.verificationTimeout ?? VERIFICATION_TIMEOUT_MS;
-    if (
-      !Number.isFinite(this.verificationTimeout) ||
-      this.verificationTimeout < 0
-    ) {
-      throw new CliError(
-        'Verification timeout must be a finite nonnegative duration.',
-        EXIT_CODES.USAGE
-      );
-    }
   }
 
   async rulesetPlan(scope, policy) {
@@ -247,7 +236,9 @@ class ProtectionManager {
       if (
         options.organizationOnly ||
         policy.defaultBranch ||
-        (error.capability && error.status === 403)
+        error.capability ||
+        error.rateLimited ||
+        error.status >= 500
       ) {
         return this.organizationFailure(plan, error);
       }
@@ -315,15 +306,6 @@ class ProtectionManager {
     }
   }
 
-  verify(read, accept, description) {
-    return confirmUntil({
-      read,
-      accept,
-      timeout: this.verificationTimeout,
-      description,
-    });
-  }
-
   async writeRuleset(entry) {
     const base = this.api.base(entry.scope);
     if (
@@ -371,8 +353,9 @@ class ProtectionManager {
   verifyRuleset(entry, id) {
     const defaultBranch =
       entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH');
-    return this.verify(
-      () => this.api.send(`${this.api.base(entry.scope)}/${id}`),
+    return this.api.verify(
+      (signal) =>
+        this.api.send(`${this.api.base(entry.scope)}/${id}`, { signal }),
       (value) =>
         value?.id === id &&
         value.name === entry.after.name &&
@@ -396,8 +379,8 @@ class ProtectionManager {
       );
     }
     const path = `${repoPath(entry.repo)}/rules/branches/${encodeURIComponent(branch)}`;
-    await this.verify(
-      () => this.api.pages(path),
+    await this.api.verify(
+      (signal) => this.api.pages(path, signal),
       (rules) => policy.rules.every((wanted) => ruleSatisfied(rules, wanted)),
       `effective rules on ${entry.repository}/${branch}`
     );
@@ -458,8 +441,8 @@ class ProtectionManager {
         }
         await this.api.send(branch.path, { method: 'PUT', body: branch.after });
       }
-      await this.verify(
-        () => this.api.send(branch.path),
+      await this.api.verify(
+        (signal) => this.api.send(branch.path, { signal }),
         classicProtected,
         `classic protection on ${branch.branch}`
       );
@@ -570,7 +553,9 @@ class ProtectionManager {
       if (
         options.organizationOnly ||
         plan.policy.defaultBranch ||
-        (error.capability && error.status === 403)
+        error.capability ||
+        error.rateLimited ||
+        error.status >= 500
       ) {
         return this.organizationFailure(plan, error);
       }

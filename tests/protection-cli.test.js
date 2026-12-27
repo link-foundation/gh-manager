@@ -72,7 +72,7 @@ describe('protect command', () => {
     );
   });
 
-  it('falls back after GitHub rejects org creation for the plan', async () => {
+  it('requires explicit repository fallback for an organization upgrade response', async () => {
     const api = protectionApi({
       reject: ({ path, method }) =>
         path === '/orgs/acme/rulesets' && method === 'POST'
@@ -80,10 +80,9 @@ describe('protect command', () => {
           : null,
     });
     const result = await command(['--org', 'acme'], api);
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
     expect(writes(api).map((call) => call.path)).toEqual([
       '/orgs/acme/rulesets',
-      '/repos/acme/one/rulesets',
     ]);
     expect(result.output + result.errors).toContain('Upgrade');
   });
