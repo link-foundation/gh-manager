@@ -42,6 +42,10 @@ take 29 seconds pass every per-test check and still blow a 10-minute job cap.
 Keep them — a hung test is worth catching early — but do not treat them as a
 suite deadline.
 
+The use-m integration overrides the default for this test alone. Its five-second
+HEAD probe, 51-second loader retry budget and 44 seconds for package loading fit
+a 100-second deadline. Offline and unsupported platform runs report a skip.
+
 ## The rule
 
 Every long step owns an explicit budget, and every budget expires before the

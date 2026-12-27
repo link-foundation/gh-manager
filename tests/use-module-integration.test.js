@@ -10,7 +10,7 @@
  * job that pushes tags and publishes to npm.
  *
  * The test needs network access. When the fetch of use.js or the package
- * install fails, it logs the reason and passes, so offline development and
+ * install fails, it records a runner skip, so offline development and
  * sandboxed runs are not blocked by an unreachable CDN.
  *
  * It also skips on Windows: use-m imports the resolved file by its bare
@@ -21,52 +21,58 @@
  * same test still cover the interop.
  */
 
-import { describe, it, expect } from 'test-anywhere';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 
-import { loadCommandStream, USE_M_URL } from '../scripts/use-module.mjs';
+import {
+  loadCommandStream,
+  USE_M_URL,
+  DEFAULT_ATTEMPTS,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_RETRY_DELAY_MS,
+} from '../scripts/use-module.mjs';
+
+const probeMs = 5000;
+const loaderMs =
+  DEFAULT_ATTEMPTS * DEFAULT_TIMEOUT_MS +
+  DEFAULT_RETRY_DELAY_MS * (2 ** (DEFAULT_ATTEMPTS - 1) - 1);
 
 async function hasNetwork() {
   try {
-    const response = await fetch(USE_M_URL, { method: 'HEAD' });
+    const response = await fetch(USE_M_URL, {
+      method: 'HEAD',
+      signal: AbortSignal.timeout(probeMs),
+    });
     return response.ok;
   } catch {
     return false;
   }
 }
 
-describe('use-m loads command-stream on this Node version', () => {
-  it('exposes a callable $ from command-stream', async () => {
-    if (process.platform === 'win32') {
-      console.log(
-        'Skipping: use-m imports resolved paths without a file:// scheme, ' +
-          'which the Windows ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME).'
-      );
-      return;
-    }
-
+test(
+  'use-m exposes a callable $ from command-stream',
+  {
+    timeout: probeMs + loaderMs + 44000,
+    skip:
+      process.platform === 'win32' &&
+      'use-m imports bare Windows absolute paths',
+  },
+  async (t) => {
     if (!(await hasNetwork())) {
-      console.log(
-        `Skipping: ${USE_M_URL} is unreachable, so use-m cannot be evaluated.`
-      );
-      return;
+      return t.skip(`${USE_M_URL} is unreachable`);
     }
-
     let commandStream;
     try {
       commandStream = await loadCommandStream();
     } catch (error) {
+      const detail = error.cause?.message ?? error.message;
       if (
-        /fetch|network|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|registry/i.test(
-          error.message
-        )
+        /fetch|network|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|registry/i.test(detail)
       ) {
-        console.log(`Skipping: ${error.message}`);
-        return;
+        return t.skip(detail);
       }
       throw error;
     }
-
-    console.log(`Loaded command-stream on ${process.version}`);
-    expect(typeof commandStream.$).toBe('function');
-  });
-});
+    assert.equal(typeof commandStream.$, 'function');
+  }
+);
