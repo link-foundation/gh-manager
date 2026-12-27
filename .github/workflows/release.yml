@@ -337,7 +337,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
+        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15-intel","windows-2025"]') }}
         runtime: ${{ fromJSON(github.event.action == 'synchronize' && '["node"]' || '["node","bun","deno"]') }}
     steps:
       - uses: actions/checkout@v7

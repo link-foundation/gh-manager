@@ -198,7 +198,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
+        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15-intel","windows-2025"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -222,7 +222,12 @@ jobs:
       - name: Package Electron app
         shell: bash
         run: |
-          npm run example:desktop:package
+          # Keep the Apple Silicon artifact when using an Intel build host.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            npm --prefix examples/universal-app run desktop:package -- --arm64
+          else
+            npm run example:desktop:package
+          fi
           for attempt in {1..30}; do
             echo "Waiting for the packaged app (attempt ${attempt}/30)"
             if [[ -d examples/universal-app/out ]] &&
@@ -293,7 +298,7 @@ jobs:
   ios-build:
     name: Build iOS app
     if: github.event_name == 'workflow_dispatch' && vars.EXAMPLE_APP_ENABLE_IOS_BUILD == 'true'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-ios-build

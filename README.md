@@ -959,7 +959,7 @@ While `package.json` is the source of truth for dependencies, any of these work:
 - **pnpm**: Uses `pnpm-lock.yaml`
 - **deno**: Uses the audited module tree from `npm ci` in manual mode via `deno.json`
 
-Note: `package-lock.json` is not committed by default to allow any package manager.
+CI uses npm as the package manager. Commit the lockfile alongside dependency changes.
 
 ### Universal App Example
 
@@ -1000,14 +1000,23 @@ The release workflow uses [Changesets](https://github.com/changesets/changesets)
 
 #### Manual Releases
 
-Two manual release modes are available via GitHub Actions:
+Manual runs default to **checks**, which tests the selected revision without publishing. To start a release, select one of the following modes.
 
 - **Instant release**: Immediately bump version and publish
 - **Changeset PR**: Create a PR with changeset for review
 
 ### CI/CD Pipeline
 
-The GitHub Actions workflow (`.github/workflows/release.yml`) implements a fast-fail pipeline:
+Open a draft PR and push changes to run fast checks and Linux Node tests.
+Mark the PR ready for review to run the complete runtime and desktop matrices.
+After another push, switch back to draft and mark ready again for a fresh matrix.
+Pushes to main validate the release revision before publishing.
+
+The terminal status job rejects missing required jobs, abandoned matrices and
+unexplained cancellations. Set `PIPELINE_STATUS_VERBOSE=1` for cancellation
+diagnostics. The recovery workflow checks runner annotations and can retry
+a confirmed hosted runner shortage twice. The macOS jobs use Intel hosts to
+avoid the affected ARM queue. The desktop build targets Apple Silicon.
 
 **Fast checks** (~7-30s each, run first for fastest feedback):
 
@@ -1033,7 +1042,7 @@ The GitHub Actions workflow (`.github/workflows/release.yml`) implements a fast-
 
 Every CI job declares an explicit `timeout-minutes` so hung steps fail
 in minutes instead of reaching the GitHub Actions default of six hours.
-Fast checks use 5-10 minute caps, release jobs use 30 minutes, and the
+Fast checks use 5-10 minute caps, release jobs use 65 minutes, and the
 link checker uses 10 minutes for external network variance.
 
 That cap is a backstop, never the deadline: GitHub reports a job it
@@ -1067,14 +1076,9 @@ This design decouples PR validation from the need to pull changes from the defau
 ### Deploying the example app
 
 The `example-app.yml` workflow deploys the universal example app to GitHub
-Pages on every push to `main`. Before the first run on `main` in a new
-repository created from this template, open **Settings → Pages** and set
-**Source = GitHub Actions**. This is a one-time manual step and cannot be
-configured from a workflow because the Pages source defaults to
-_Deploy from a branch_. Without it, the `pages-deploy` job fails on
-`actions/deploy-pages` with `Get Pages site failed` /
-`Failed to create deployment`. After flipping the source, the workflow
-provisions the Pages site on its first run.
+Pages on relevant pushes to `main`. Select **GitHub Actions** as the source
+under **Settings → Pages**. The prerequisite job explains missing setup.
+The deployment script verifies the published page against the built artifact.
 
 ### Auto-regenerated preview screenshots
 
@@ -1083,9 +1087,8 @@ the built example app in a headless Chromium via
 [`browser-commander`](https://www.npmjs.com/package/browser-commander) +
 Playwright and writes fresh screenshots to
 `docs/screenshots/example-app/example-app-{locale}-{theme}.png` on every
-push to `main` (and on `workflow_dispatch`). Any drift is committed back to
-`main` with `[skip ci]` so README/site images never go stale between
-releases. The job runs in the official Playwright container with the browser
+relevant push to `main` and on `workflow_dispatch`. The job checks Git status
+and reports whether a preview commit landed. The job runs in the official Playwright container with the browser
 already installed, avoiding CI stalls from live Chromium downloads.
 
 The same script is available locally:
@@ -1106,13 +1109,13 @@ variants without script edits.
 
 The link checker workflow (`.github/workflows/links.yml`) validates all links in Markdown and HTML files:
 
-1. **Detection**: Uses [lychee](https://github.com/lycheeverse/lychee-action) to scan all `*.md` and `*.html` files
+1. **Detection**: Uses [lychee](https://github.com/lycheeverse/lychee) to scan all `*.md` and `*.html` files
 2. **Web Archive fallback**: For any broken links found, automatically checks the [Wayback Machine](https://web.archive.org) for archived versions
 3. **Actionable suggestions**: Reports one of three outcomes for each broken link:
    - **Archived**: Suggests the Web Archive URL as a replacement
    - **Not archived**: Clearly reports the link is unrecoverable
 4. **Scheduled checks**: Runs weekly to catch links that break over time (even if no files changed)
-5. **Issue creation**: On scheduled runs, creates a GitHub Issue with the full broken links report
+5. **Evidence**: The workflow uploads a link report and fails on unresolved live links.
 
 Add regex patterns to `.lycheeignore` to exclude URLs from checks (e.g., local dev URLs, example.com, known rate-limited sites).
 
