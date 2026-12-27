@@ -57,11 +57,17 @@ function fixture(run, { root = '.', existing = false } = {}) {
       write('.changeset/existing.md', fragment);
     }
     git('init', '-b', 'main');
-    git('config', 'user.email', 'fixture@example.invalid');
-    git('config', 'user.name', 'Fixture');
     const commit = () => {
       git('add', '-A');
-      git('commit', '-qm', 'fixture');
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-qm',
+        'fixture'
+      );
     };
     commit();
     git('update-ref', 'refs/remotes/origin/main', 'HEAD');

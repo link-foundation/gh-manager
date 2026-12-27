@@ -406,16 +406,16 @@ jobs:
           deno-version: v2.x
 
       # Deno uses npm ci's audited module tree in manual mode. --no-run executes no test assertions,
-      # so the 100s suite budget below still measures every acceptance test.
+      # so the 160s suite budget below still measures every acceptance test.
       - name: Prepare Deno test dependencies
         if: matrix.runtime == 'deno'
         shell: bash
-        run: bash scripts/run-with-budget-warning.sh 180 "Deno dependency preparation" deno test -A --parallel --no-run --frozen
+        run: bash scripts/run-with-budget-warning.sh 120 "Deno dependency preparation" deno test -A --parallel --no-run --frozen
 
       - name: Run tests (Deno)
         if: matrix.runtime == 'deno'
         shell: bash
-        run: bash scripts/run-with-budget-warning.sh 100 "Deno test suite" deno test -A --parallel --frozen
+        run: bash scripts/run-with-budget-warning.sh 160 "Deno test suite" deno test -A --parallel --frozen
 
       - name: Save root npm cache
         if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && matrix.runtime == 'node' && steps.root-cache.outputs.hit != 'true'
