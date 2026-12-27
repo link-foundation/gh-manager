@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0
+
+### Major Changes
+
+- Require Node.js 22.24.x or Node.js 24 and newer and upgrade browser-commander to 0.36 so SQLite works with install scripts disabled and consumers can remove their better-sqlite3 override.
+
+  Require complete CI evidence before publishing, recover hosted runner acquisition failures, and update vulnerable dependencies.
+
+  Add dynamic default-branch history protection, explicit organization and repository routes, and a reviewed migration for classic push restrictions. Verify effective rules and required checks on the current default branch.
+
+  Allow explicit review of live non-default classic push restrictions with --include-live-branches. Reject ignored protection selectors, recheck reviewed inventories before writes, report residual coverage and uncertain outcomes, and bound protection reads.
+
 ## 1.5.1
 
 ### Patch Changes
