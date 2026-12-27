@@ -3,15 +3,11 @@ name: Security
 on:
   push:
     branches: [main]
-    paths: &inputs
-      - '**.js'
-      - '**.jsx'
-      - '**.mjs'
-      - '**.cjs'
-      - '**.ts'
-      - '**.tsx'
-      - '**.mts'
-      - '**.cts'
+    paths:
+      - '**.[jt]s'
+      - '**.[jt]sx'
+      - '**.[cm][jt]s'
+      - '**.[cm][jt]sx'
       - '**.html'
       - '**.htm'
       - '**.vue'
@@ -29,7 +25,27 @@ on:
       - '.github/codeql/**'
       - 'scripts/check-dependency-graph.sh'
   pull_request:
-    paths: *inputs
+    paths:
+      - '**.[jt]s'
+      - '**.[jt]sx'
+      - '**.[cm][jt]s'
+      - '**.[cm][jt]sx'
+      - '**.html'
+      - '**.htm'
+      - '**.vue'
+      - '**.svelte'
+      - '**.es6'
+      - '**.es'
+      - '**.json'
+      - '**/.npmrc'
+      - '**.lock'
+      - '**/bun.lockb'
+      - '**/pnpm-lock.yaml'
+      - '**/action.yml'
+      - '**/action.yaml'
+      - '.github/workflows/**'
+      - '.github/codeql/**'
+      - 'scripts/check-dependency-graph.sh'
     types: [synchronize, ready_for_review]
   schedule:
     - cron: '0 6 * * 1'

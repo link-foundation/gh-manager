@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'test-anywhere';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { parse } from 'yaml';
 import { join, relative } from 'node:path';
 
 const workflowPath = '.github/workflows/security.yml';
@@ -53,6 +54,13 @@ describe('security workflow', () => {
     expect(workflow).toContain('  pull_request:');
     expect(workflow).toContain("    - cron: '0 6 * * 1'");
     expect(workflow).toContain('  workflow_dispatch:');
+  });
+
+  it('keeps push and PR paths identical without anchors that limit zizmor', () => {
+    const { push, pull_request: pr } = parse(workflow).on;
+    expect(push.paths.length).toBeGreaterThan(0);
+    expect(pr.paths).toEqual(push.paths);
+    expect(workflow).not.toMatch(/paths:\s+[&*]/);
   });
 
   it('analyzes JavaScript and GitHub Actions with CodeQL', () => {
