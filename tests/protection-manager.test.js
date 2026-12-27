@@ -267,3 +267,31 @@ describe('protection concurrency and empty repositories', () => {
     expect(error.exitCode).toBe(3);
   });
 });
+
+it('isolates nested preview and confirmation edits including retained references', async () => {
+  const path = '/repos/acme/one/rulesets';
+  for (const existing of [[], [protectionRuleset()]]) {
+    const api = protectionApi({ rulesets: { [path]: existing } });
+    let preview;
+    const result = await manager(api).protect(target, {
+      defaultBranch: true,
+      onPlan(plan) {
+        preview = plan.repositories[0].after;
+        preview.conditions.ref_name.include[0] = '~ALL';
+      },
+      confirm(plan) {
+        const request = plan.repositories[0].after;
+        expect(request.conditions.ref_name.include).toEqual([
+          '~DEFAULT_BRANCH',
+        ]);
+        request.rules.push({ type: 'update' });
+        preview.rules.length = 0;
+        return true;
+      },
+    });
+    const body = api.rulesets.get(path)[0];
+    expect(body.conditions.ref_name.include).toEqual(['~DEFAULT_BRANCH']);
+    expect(body.rules).toEqual(protectionRuleset().rules);
+    expect(result.repositories[0].verified).toBe(true);
+  }
+});

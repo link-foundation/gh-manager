@@ -237,3 +237,33 @@ describe('protect plans, confirmation and custom policies', () => {
     }
   });
 });
+
+it('rejects scoped selectors on managed routes before any requests', async () => {
+  for (const args of [
+    ['acme/one', '--branch', 'main'],
+    ['acme/one', '--ruleset', '77'],
+    [
+      'acme/one',
+      '--from',
+      'examples/protection-policy.json',
+      '--branch',
+      'dev',
+    ],
+    ['--org', 'acme', '--per-repository', '--branch', 'main'],
+    ['--org', 'acme', '--organization-only', '--ruleset', '77'],
+    ['acme/one', '--default-branch', '--branch', 'main'],
+  ]) {
+    for (const flags of [
+      [],
+      ['--yes'],
+      ['--dry-run', '--json'],
+      ['--yes', '--json'],
+    ]) {
+      const api = protectionApi();
+      const result = await command([...args, ...flags], api);
+      expect(result.code).toBe(2);
+      expect(result.errors + result.output).toContain('scoped --from');
+      expect(api.calls).toEqual([]);
+    }
+  }
+});

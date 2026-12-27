@@ -192,7 +192,10 @@ class ProtectionManager {
         EXIT_CODES.USAGE
       );
     }
-    const plan = await this.planProtection(target, options);
+    const plan = await this.planProtection(
+      globalThis.structuredClone(target),
+      options
+    );
     if (options.cleanupClassic && plan.organization?.action !== 'failed') {
       return planCleanup(this, plan, options.savedPlan);
     }
@@ -201,7 +204,9 @@ class ProtectionManager {
 
   async planProtection(target, options) {
     validateTarget(target);
-    const policy = protectionPolicy(options, target);
+    const policy = globalThis.structuredClone(
+      protectionPolicy(options, target)
+    );
     const inventory = (await this.api.repositories(target)).map((repo) => ({
       name: repo.name,
       full_name: repo.full_name,
@@ -287,9 +292,8 @@ class ProtectionManager {
   }
 
   async approve(plan, options) {
-    // Confirmation callbacks must not be able to extend a reviewed ID list.
-    const reviewed = () =>
-      plan.cleanupClassic ? JSON.parse(JSON.stringify(plan)) : plan;
+    // Keep the approved request private, even when display code holds a reference.
+    const reviewed = () => globalThis.structuredClone(plan);
     await options.onPlan?.(reviewed());
     const changes =
       plan.repositories.some((entry) =>
@@ -599,7 +603,7 @@ class ProtectionManager {
     }
     const plan = await this.plan(target, options);
     if (options.dryRun) {
-      await options.onPlan?.(plan);
+      await options.onPlan?.(globalThis.structuredClone(plan));
       return { ...plan, dryRun: true };
     }
     if (plan.organization?.action === 'failed') {

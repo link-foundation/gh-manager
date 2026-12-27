@@ -727,7 +727,9 @@ class RulesetDrift {
         reason: `Repository Administration permission is required. Apply the reviewed body in ${plan.fallback.browser} or with: ${plan.fallback.api}`,
       };
     }
-    if (!confirm || !(await confirm(plan))) {
+    plan = globalThis.structuredClone(plan);
+    document = globalThis.structuredClone(document);
+    if (!confirm || !(await confirm(globalThis.structuredClone(plan)))) {
       throw new CliError(
         'Aborted: ruleset changes require confirmation or --yes.',
         EXIT_CODES.ABORTED

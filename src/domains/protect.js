@@ -253,12 +253,6 @@ async function protect(context) {
   const { organizationOnly, perRepository } = context.flags;
   const defaultBranch =
     context.flags.defaultBranch || organizationHistory(target, document);
-  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
-    throw new CliError(
-      'Dynamic scope cannot be combined with --branch or --ruleset.',
-      EXIT_CODES.USAGE
-    );
-  }
   const { cleanupClassic, plan: planPath } = context.flags;
   if (cleanupClassic && !defaultBranch) {
     throw new CliError(
@@ -273,6 +267,15 @@ async function protect(context) {
     !perRepository
   ) {
     return protectScoped(context, target, document);
+  }
+  if (
+    context.flags.branch !== undefined ||
+    context.flags.ruleset !== undefined
+  ) {
+    throw new CliError(
+      '--branch and --ruleset require a scoped --from policy for one repository. Use --default-branch alone to follow the default.',
+      EXIT_CODES.USAGE
+    );
   }
   if (planPath && !cleanupClassic) {
     throw new CliError(

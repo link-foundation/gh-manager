@@ -516,7 +516,18 @@ describe('protect --from <scoped ruleset>', () => {
     withPolicy(async (policy) => {
       const api = driftApi();
       const result = await runCommand(
-        ['protect', REPO, '--from', policy, '--dry-run', '--json'],
+        [
+          'protect',
+          REPO,
+          '--from',
+          policy,
+          '--branch',
+          'main',
+          '--ruleset',
+          String(LIVE_RULESET_ID),
+          '--dry-run',
+          '--json',
+        ],
         { github: api }
       );
       expect(result.code).toBe(0);
