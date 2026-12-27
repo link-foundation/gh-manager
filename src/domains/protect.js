@@ -52,6 +52,9 @@ function resolveTarget(context) {
 
 function showPlan(context, plan) {
   const show = context.flags.json ? context.log.debug : context.log.info;
+  if (plan.warning) {
+    context.log.warn(plan.warning);
+  }
   if (plan.fallbackReason) {
     context.log.warn(
       `Organization ruleset unavailable; falling back per repository: ${plan.fallbackReason}`
@@ -76,6 +79,11 @@ function showPlan(context, plan) {
     if (entry.before && entry.after) {
       show(
         `    diff: ${JSON.stringify({ before: entry.before, after: entry.after }, null, 2)}`
+      );
+    }
+    if (entry.backup) {
+      show(
+        `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
       );
     }
     if (entry.branches) {
@@ -204,46 +212,7 @@ async function protectScoped(context, target, document) {
   return result.action === 'blocked' ? EXIT_CODES.FAILURE : EXIT_CODES.SUCCESS;
 }
 
-async function protect(context) {
-  const target = resolveTarget(context);
-  const document = context.flags.from
-    ? await readJson(context.flags.from, 'protection policy')
-    : undefined;
-  const { defaultBranch, organizationOnly, perRepository } = context.flags;
-  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
-    throw new CliError(
-      'Dynamic scope cannot be combined with --branch or --ruleset.',
-      EXIT_CODES.USAGE
-    );
-  }
-  if (isScopedDocument(document) && !defaultBranch) {
-    return protectScoped(context, target, document);
-  }
-  const manager = createProtectionManager({
-    rest: context.rest,
-    log: context.log,
-    ...(context.flags.timeout !== undefined
-      ? { verificationTimeout: context.flags.timeout * 1000 }
-      : {}),
-  });
-  const result = await manager.protect(target, {
-    defaultBranch,
-    organizationOnly,
-    perRepository,
-    name: context.flags.name,
-    rules: (context.flags.rules ?? []).map(flagRule),
-    document,
-    dryRun: Boolean(context.flags.dryRun),
-    onPlan: (plan) => showPlan(context, plan),
-    confirm: (plan) => {
-      const question = `Proceed with protection changes for ${plan.repositories.length} repository(ies)?`;
-      return context.confirm(
-        context.flags.json
-          ? `${JSON.stringify({ organization: plan.organization, repositories: plan.repositories }, null, 2)}\n${question}`
-          : question
-      );
-    },
-  });
+function showResult(context, result) {
   if (context.flags.json) {
     printJson(context, result);
   } else if (result.organization?.action === 'failed') {
@@ -266,6 +235,66 @@ async function protect(context) {
   );
 }
 
+async function protect(context) {
+  const target = resolveTarget(context);
+  const document = context.flags.from
+    ? await readJson(context.flags.from, 'protection policy')
+    : undefined;
+  const { defaultBranch, organizationOnly, perRepository } = context.flags;
+  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
+    throw new CliError(
+      'Dynamic scope cannot be combined with --branch or --ruleset.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const { cleanupClassic, plan: planPath } = context.flags;
+  if (cleanupClassic && !defaultBranch) {
+    throw new CliError(
+      '--cleanup-classic requires --default-branch.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (isScopedDocument(document) && !defaultBranch) {
+    return protectScoped(context, target, document);
+  }
+  if (planPath && !cleanupClassic) {
+    throw new CliError(
+      'Use --plan with --cleanup-classic or a scoped drift policy.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const manager = createProtectionManager({
+    rest: context.rest,
+    log: context.log,
+    ...(context.flags.timeout !== undefined
+      ? { verificationTimeout: context.flags.timeout * 1000 }
+      : {}),
+  });
+  const result = await manager.protect(target, {
+    defaultBranch,
+    organizationOnly,
+    perRepository,
+    cleanupClassic,
+    savedPlan: planPath
+      ? await readJson(planPath, 'reviewed cleanup backup')
+      : undefined,
+    name: context.flags.name,
+    rules: (context.flags.rules ?? []).map(flagRule),
+    document,
+    dryRun: Boolean(context.flags.dryRun),
+    onPlan: (plan) => showPlan(context, plan),
+    confirm: (plan) => {
+      const question = `Proceed with protection changes for ${plan.repositories.length} repository(ies)?`;
+      return context.confirm(
+        context.flags.json
+          ? `${JSON.stringify({ organization: plan.organization, repositories: plan.repositories }, null, 2)}\n${question}`
+          : question
+      );
+    },
+  });
+  return showResult(context, result);
+}
+
 export const protectDomain = {
   name: 'protect',
   summary: 'Protect every branch against deletion and force pushes',
@@ -274,6 +303,8 @@ export const protectDomain = {
     'gh-manager protect <owner>/<repo> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> --default-branch [--organization-only | --per-repository]',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --dry-run --json > backup.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --plan reviewed.json',
     'gh-manager protect --user <login> [--dry-run] [--yes]',
     'gh-manager protect <owner>/<repo> --name protection --rule pull_request',
     'gh-manager protect <owner>/<repo> --from rules.json',

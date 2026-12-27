@@ -7,6 +7,7 @@ import {
   blocksPush,
   verificationError,
 } from './history.js';
+import { planCleanup, applyCleanup } from './migration.js';
 import { ruleSatisfied } from './scoped.js';
 import { ProtectionApi } from './api.js';
 import { classicProtected, planClassic } from './classic.js';
@@ -185,6 +186,20 @@ class ProtectionManager {
   }
 
   async plan(target, options = {}) {
+    if (options.cleanupClassic && !options.defaultBranch) {
+      throw new CliError(
+        '--cleanup-classic requires --default-branch.',
+        EXIT_CODES.USAGE
+      );
+    }
+    const plan = await this.planProtection(target, options);
+    if (options.cleanupClassic && plan.organization?.action !== 'failed') {
+      return planCleanup(this, plan, options.savedPlan);
+    }
+    return plan;
+  }
+
+  async planProtection(target, options) {
     validateTarget(target);
     const policy = protectionPolicy(options, target);
     const inventory = (await this.api.repositories(target)).map((repo) => ({
@@ -252,6 +267,25 @@ class ProtectionManager {
     };
   }
 
+  organizationFailureWithInventory(plan) {
+    plan.organization = {
+      action: 'failed',
+      reason:
+        'Organization migration stopped before writing because repository review failed.',
+      exitCode: plan.repositories.find((item) => item.action === 'failed')
+        .exitCode,
+    };
+    for (const entry of plan.repositories) {
+      if (!['failed', 'skipped'].includes(entry.action)) {
+        Object.assign(entry, {
+          action: 'skipped',
+          reason: plan.organization.reason,
+        });
+      }
+    }
+    return plan;
+  }
+
   async approve(plan, options) {
     await options.onPlan?.(plan);
     const changes =
@@ -261,7 +295,10 @@ class ProtectionManager {
     const update =
       plan.organization?.action === 'update' ||
       plan.repositories.some((entry) => entry.action === 'update');
-    if (changes && (plan.target.org || plan.target.user || update)) {
+    if (
+      plan.cleanupClassic ||
+      (changes && (plan.target.org || plan.target.user || update))
+    ) {
       if (!options.confirm || !(await options.confirm(plan))) {
         throw new CliError(
           'Aborted: protection changes require confirmation or --yes.',
@@ -321,7 +358,7 @@ class ProtectionManager {
     return created.id;
   }
 
-  async verifyRuleset(entry, id) {
+  verifyRuleset(entry, id) {
     const defaultBranch =
       entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH');
     return this.verify(
@@ -421,6 +458,11 @@ class ProtectionManager {
     if (!plan.organization && changed) {
       replacement.id = await this.writeRuleset(entry);
     }
+    entry.changed = changed;
+    entry.id = replacement.id;
+    if (plan.cleanupClassic) {
+      return applyCleanup(this, entry, replacement);
+    }
     await this.verifyRuleset(replacement, replacement.id);
     const result = { ...entry, changed, id: replacement.id };
     const ref = await defaultRef(this.api, entry.repo);
@@ -497,6 +539,12 @@ class ProtectionManager {
   }
 
   async protect(target, options = {}) {
+    if (options.cleanupClassic && !options.dryRun && !options.savedPlan) {
+      throw new CliError(
+        'Save --dry-run --json as a backup, review approvedIds and supply --plan for cleanup.',
+        EXIT_CODES.USAGE
+      );
+    }
     let plan = await this.plan(target, options);
     if (plan.organization?.action === 'failed') {
       return plan;
@@ -504,6 +552,13 @@ class ProtectionManager {
     if (options.dryRun) {
       await options.onPlan?.(plan);
       return { ...plan, dryRun: true };
+    }
+    if (
+      plan.cleanupClassic &&
+      plan.organization &&
+      plan.repositories.some((item) => item.action === 'failed')
+    ) {
+      return this.organizationFailureWithInventory(plan);
     }
     await this.approve(plan, options);
     if (plan.organization && plan.organization.action !== 'already protected') {
@@ -525,7 +580,11 @@ class ProtectionManager {
         await this.approve(plan, options);
       }
       if (id !== undefined) {
-        await this.verifyRuleset(plan.organization, id);
+        try {
+          await this.verifyRuleset(plan.organization, id);
+        } catch (error) {
+          return this.organizationFailure(plan, error);
+        }
         plan.organization = {
           ...plan.organization,
           id,
