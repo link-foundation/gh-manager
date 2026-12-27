@@ -33,16 +33,28 @@ export function protectionApi(options = {}) {
       return reply({ name: branch.default_branch });
     }
     if (path.includes('/rules/branches/')) {
-      const repoBase = `${path.split('/rules/branches/')[0]}/rulesets`;
+      const [root, ref] = path.split('/rules/branches/');
+      const current = repositories.find(
+        (item) => root === `/repos/${item.full_name}`
+      );
+      const effective = [
+        ...(rulesets.get(`${root}/rulesets`) ?? []),
+        ...(rulesets.get('/orgs/acme/rulesets') ?? []),
+      ]
+        .filter(
+          (set) => set.enforcement === 'active' && set.target === 'branch'
+        )
+        .filter(
+          (set) =>
+            options.leak ||
+            set.conditions.ref_name.include.includes('~ALL') ||
+            decodeURIComponent(ref) === current.default_branch
+        )
+        .flatMap((set) =>
+          set.rules.map((rule) => ({ ...rule, ruleset_id: set.id }))
+        );
       return reply(
-        options.unverified
-          ? []
-          : [
-              ...(rulesets.get(repoBase) ?? []),
-              ...(rulesets.get('/orgs/acme/rulesets') ?? []),
-            ]
-              .filter((ruleset) => ruleset.enforcement === 'active')
-              .flatMap((ruleset) => ruleset.rules)
+        options.unverified ? [] : effective.slice((page - 1) * 100, page * 100)
       );
     }
     if (path.includes('/branches/') && path.endsWith('/protection')) {
@@ -114,6 +126,23 @@ export function protectionApi(options = {}) {
       const denied = options.reject?.({ path, method, body, calls });
       if (denied) {
         return reply({ message: denied.message }, denied.status);
+      }
+      if (path === '/graphql') {
+        const item = repositories.find(
+          (repo) => repo.name === body.variables.name
+        );
+        const result = options.graphql?.(body, item);
+        return reply(
+          result ?? {
+            data: {
+              repository: {
+                defaultBranchRef: options.empty
+                  ? null
+                  : { name: item.default_branch, branchProtectionRule: null },
+              },
+            },
+          }
+        );
       }
       if (path === '/user') {
         return reply({ login: 'acme' });

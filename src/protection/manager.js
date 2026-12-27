@@ -1,6 +1,12 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
 import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
+import {
+  defaultRef,
+  verifyHistory,
+  blocksPush,
+  verificationError,
+} from './history.js';
 import { ruleSatisfied } from './scoped.js';
 import { ProtectionApi } from './api.js';
 import { classicProtected, planClassic } from './classic.js';
@@ -34,6 +40,7 @@ function validateTarget(target) {
 function failure(error) {
   return {
     action: 'failed',
+    ...(error.capability ? { capability: error.capability } : {}),
     reason: error.message,
     exitCode: error.exitCode ?? EXIT_CODES.FAILURE,
   };
@@ -57,8 +64,21 @@ class ProtectionManager {
 
   async rulesetPlan(scope, policy) {
     const existing = await this.api.rulesets(scope);
-    const protectedBy = existing.find((ruleset) =>
-      rulesetProtects(ruleset, policy, Boolean(scope.org))
+    const owned = (ruleset) =>
+      scope.org
+        ? ruleset.source_type === 'Organization' &&
+          ruleset.source?.toLowerCase() === scope.org.toLowerCase()
+        : ruleset.source_type === 'Repository' &&
+          ruleset.source?.toLowerCase() ===
+            `${scope.repo.owner}/${scope.repo.name}`.toLowerCase();
+    const named = existing.find(
+      (rule) => rule.name === policy.name && owned(rule)
+    );
+    const protectedBy = existing.find(
+      (ruleset) =>
+        (!policy.defaultBranch ||
+          (owned(ruleset) && (!named || ruleset.id === named.id))) &&
+        rulesetProtects(ruleset, policy, Boolean(scope.org))
     );
     if (protectedBy) {
       return {
@@ -66,16 +86,16 @@ class ProtectionManager {
         route: 'ruleset',
         scope,
         id: protectedBy.id,
+        ...(policy.defaultBranch
+          ? {
+              after: rulesetBody(
+                { ...policy, name: protectedBy.name },
+                Boolean(scope.org)
+              ),
+            }
+          : {}),
       };
     }
-    const named = existing.find(
-      (ruleset) =>
-        ruleset.name === policy.name &&
-        (scope.org ||
-          (ruleset.source_type === 'Repository' &&
-            ruleset.source.toLowerCase() ===
-              `${scope.repo.owner}/${scope.repo.name}`.toLowerCase()))
-    );
     return {
       action: named ? 'update' : 'create',
       route: 'ruleset',
@@ -107,7 +127,7 @@ class ProtectionManager {
         ...(await this.rulesetPlan({ repo: entry.repo }, policy)),
       };
     } catch (error) {
-      if (!error.unavailable) {
+      if (!error.unavailable || policy.defaultBranch) {
         return { ...entry, ...failure(error) };
       }
       return this.classicPlan(entry, policy, error.message);
@@ -166,7 +186,7 @@ class ProtectionManager {
 
   async plan(target, options = {}) {
     validateTarget(target);
-    const policy = protectionPolicy(options);
+    const policy = protectionPolicy(options, target);
     const inventory = (await this.api.repositories(target)).map((repo) => ({
       name: repo.name,
       full_name: repo.full_name,
@@ -182,7 +202,7 @@ class ProtectionManager {
       );
     }
     let plan = { target, policy, inventory, repositories: [] };
-    if (!target.org) {
+    if (!target.org || options.perRepository) {
       return this.fallbackPlan(plan);
     }
     try {
@@ -204,11 +224,32 @@ class ProtectionManager {
       };
       return plan;
     } catch (error) {
+      if (
+        options.organizationOnly ||
+        policy.defaultBranch ||
+        (error.capability && error.status === 403)
+      ) {
+        return this.organizationFailure(plan, error);
+      }
       if (!error.unavailable) {
         throw error;
       }
       return this.fallbackPlan(plan, error.message);
     }
+  }
+
+  organizationFailure(plan, error) {
+    return {
+      ...plan,
+      organization: failure(error),
+      repositories: plan.inventory.map((repo) => ({
+        repository: repo.full_name,
+        action: 'skipped',
+        reason: repo.archived
+          ? 'archived repository (read-only)'
+          : 'organization policy unavailable',
+      })),
+    };
   }
 
   async approve(plan, options) {
@@ -241,6 +282,24 @@ class ProtectionManager {
 
   async writeRuleset(entry) {
     const base = this.api.base(entry.scope);
+    if (
+      entry.action === 'create' &&
+      entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH')
+    ) {
+      const current = await this.api.pages(base);
+      if (
+        current.some(
+          (item) =>
+            item.name === entry.after.name &&
+            item.source_type ===
+              (entry.scope.org ? 'Organization' : 'Repository')
+        )
+      ) {
+        throw new CliError(
+          'A named ruleset appeared since review. Review the plan again.'
+        );
+      }
+    }
     if (entry.action === 'update') {
       const current = await this.api.send(`${base}/${entry.id}`);
       if (!sameValue(current, entry.before)) {
@@ -263,16 +322,21 @@ class ProtectionManager {
   }
 
   async verifyRuleset(entry, id) {
-    await this.verify(
+    const defaultBranch =
+      entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH');
+    return this.verify(
       () => this.api.send(`${this.api.base(entry.scope)}/${id}`),
       (value) =>
-        value?.name === entry.after.name &&
+        value?.id === id &&
+        value.name === entry.after.name &&
         rulesetProtects(
           value,
-          { rules: entry.after.rules },
+          { rules: entry.after.rules, defaultBranch },
           Boolean(entry.scope.org)
         ),
-      'the active all-branch ruleset'
+      defaultBranch
+        ? 'the active default-branch history ruleset'
+        : 'the active all-branch ruleset'
     );
   }
 
@@ -351,9 +415,42 @@ class ProtectionManager {
     };
   }
 
+  async applyHistory(entry, plan) {
+    const replacement = plan.organization ?? { ...entry };
+    const changed = replacement.action !== 'already protected';
+    if (!plan.organization && changed) {
+      replacement.id = await this.writeRuleset(entry);
+    }
+    await this.verifyRuleset(replacement, replacement.id);
+    const result = { ...entry, changed, id: replacement.id };
+    const ref = await defaultRef(this.api, entry.repo);
+    if (!ref) {
+      return {
+        ...result,
+        branchVerification:
+          'No branches exist. Only the dynamic ruleset was verified.',
+      };
+    }
+    const evidence = await verifyHistory(this, entry, replacement, ref);
+    if (blocksPush(ref.branchProtectionRule)) {
+      throw verificationError(
+        `Classic protection ${ref.branchProtectionRule.pattern} may block ordinary pushes. Review --cleanup-classic.`
+      );
+    }
+    return {
+      ...result,
+      ...evidence,
+      verified: true,
+      ordinaryPushesAllowed: true,
+    };
+  }
+
   async applyRepository(entry, plan, options) {
     if (['failed', 'skipped'].includes(entry.action)) {
       return { ...entry, changed: false };
+    }
+    if (plan.policy.defaultBranch) {
+      return this.applyHistory(entry, plan);
     }
     if (entry.route === 'classic') {
       return this.applyClassic(entry);
@@ -401,6 +498,9 @@ class ProtectionManager {
 
   async protect(target, options = {}) {
     let plan = await this.plan(target, options);
+    if (plan.organization?.action === 'failed') {
+      return plan;
+    }
     if (options.dryRun) {
       await options.onPlan?.(plan);
       return { ...plan, dryRun: true };
@@ -411,6 +511,13 @@ class ProtectionManager {
       try {
         id = await this.writeRuleset(plan.organization);
       } catch (error) {
+        if (
+          options.organizationOnly ||
+          plan.policy.defaultBranch ||
+          (error.capability && error.status === 403)
+        ) {
+          return this.organizationFailure(plan, error);
+        }
         if (!error.unavailable) {
           throw error;
         }
@@ -431,7 +538,9 @@ class ProtectionManager {
     for (const entry of plan.repositories) {
       try {
         repositories.push(
-          plan.organization && entry.action !== 'skipped'
+          plan.organization &&
+            !plan.policy.defaultBranch &&
+            entry.action !== 'skipped'
             ? {
                 ...entry,
                 changed: plan.organization.changed ?? false,

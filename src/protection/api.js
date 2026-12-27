@@ -11,12 +11,25 @@ export class ProtectionApiError extends CliError {
     const permission = org
       ? 'Organization rulesets need org admin access and admin:org scope. A 404 can hide missing permissions; run gh auth refresh -s admin:org or inspect organization Settings > Rules with your browser session.'
       : 'Repository rulesets and branch protection need repository Administration write permission (repository admin; repo scope for private repositories).';
-    const scopeFailure = [401, 403, 404].includes(response.status);
+    const capability =
+      org &&
+      [403, 422].includes(response.status) &&
+      /upgrade|GitHub Team|not available.*plan/i.test(detail);
+    const scopeFailure =
+      !capability && [401, 403, 404].includes(response.status);
+    const hint = capability
+      ? 'Organization rulesets require a plan upgrade. Select --per-repository explicitly for local rulesets.'
+      : scopeFailure
+        ? permission
+        : '';
     super(
-      `GitHub HTTP ${response.status} for ${path}: ${detail}. ${scopeFailure ? permission : ''}`,
+      `GitHub HTTP ${response.status} for ${path}: ${detail}. ${hint}`,
       scopeFailure ? EXIT_CODES.AUTH : EXIT_CODES.FAILURE
     );
     this.status = response.status;
+    if (capability) {
+      this.capability = 'organization-rulesets';
+    }
     this.unavailable =
       [403, 404].includes(response.status) ||
       (response.status === 422 &&
@@ -49,6 +62,23 @@ export class ProtectionApi {
       throw new ProtectionApiError(response, path);
     }
     return response.body;
+  }
+
+  async graphql(query, variables) {
+    const result = await this.send('/graphql', {
+      method: 'POST',
+      body: { query, variables },
+    });
+    if (result?.errors?.length || !result?.data) {
+      const denied = result?.errors?.some((error) =>
+        ['FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND'].includes(error.type)
+      );
+      throw new CliError(
+        `GitHub GraphQL: ${result?.errors?.[0]?.message ?? 'missing data'}`,
+        denied ? EXIT_CODES.AUTH : EXIT_CODES.FAILURE
+      );
+    }
+    return result.data;
   }
 
   async pages(path) {

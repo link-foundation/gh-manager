@@ -49,6 +49,19 @@ export function flagRule(type) {
   );
 }
 
+const defaultRef = { include: ['~DEFAULT_BRANCH'], exclude: [] };
+const allRepositories = { include: ['~ALL'], exclude: [], protected: false };
+
+function defaultConditions(conditions, org) {
+  const { repository_name: repositories, ...other } = conditions ?? {};
+  return (
+    sameValue(other, { ref_name: defaultRef }) &&
+    (!repositories ||
+      (org &&
+        sameValue({ protected: false, ...repositories }, allRepositories)))
+  );
+}
+
 function validateDocument(document) {
   if (
     document !== undefined &&
@@ -109,7 +122,45 @@ export function validateRule(rule) {
   }
 }
 
-export function protectionPolicy({ name, rules = [], document } = {}) {
+export function protectionPolicy(
+  {
+    name,
+    rules = [],
+    document,
+    defaultBranch,
+    organizationOnly,
+    perRepository,
+  } = {},
+  target = {}
+) {
+  if (
+    (organizationOnly && (!target.org || perRepository)) ||
+    (perRepository && !target.org)
+  ) {
+    throw new CliError(
+      'Select either --organization-only or --per-repository with --org.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (
+    defaultBranch &&
+    document &&
+    typeof document === 'object' &&
+    !Array.isArray(document)
+  ) {
+    const { conditions, bypass_actors, ...rest } = document;
+    if (
+      (conditions !== undefined &&
+        !defaultConditions(conditions, target.org)) ||
+      (bypass_actors !== undefined && !sameValue(bypass_actors, []))
+    ) {
+      throw new CliError(
+        'Default-branch protection requires ~DEFAULT_BRANCH, all repositories and no exclusions or bypass actors.',
+        EXIT_CODES.USAGE
+      );
+    }
+    document = rest;
+  }
   validateDocument(document);
   const resolvedName = name ?? document?.name ?? 'protection';
   if (
@@ -129,7 +180,37 @@ export function protectionPolicy({ name, rules = [], document } = {}) {
     validateRule(rule);
     wanted.set(rule.type, rule);
   }
-  return { name: resolvedName, rules: [...wanted.values()] };
+  const policy = { name: resolvedName, rules: [...wanted.values()] };
+  if (defaultBranch) {
+    if (!historyOnly(policy.rules)) {
+      throw new CliError(
+        'Default-branch history protection allows only deletion and non_fast_forward.',
+        EXIT_CODES.USAGE
+      );
+    }
+    policy.defaultBranch = true;
+  }
+  return policy;
+}
+
+function historyOnly(rules) {
+  return (
+    rules?.length === 2 &&
+    DEFAULT_PROTECTION_RULES.every(({ type }) =>
+      rules.some((rule) => rule.type === type && !rule.parameters)
+    )
+  );
+}
+
+export function dynamicProtection(existing, org) {
+  return (
+    existing?.target === 'branch' &&
+    existing.enforcement === 'active' &&
+    sameValue(existing.bypass_actors, []) &&
+    historyOnly(existing.rules) &&
+    (!org || existing.conditions?.repository_name) &&
+    defaultConditions(existing.conditions, org)
+  );
 }
 
 export function rulesetBody(policy, org = false) {
@@ -138,7 +219,9 @@ export function rulesetBody(policy, org = false) {
     target: 'branch',
     enforcement: 'active',
     conditions: {
-      ref_name: { include: ['~ALL'], exclude: [] },
+      ref_name: policy.defaultBranch
+        ? { include: ['~DEFAULT_BRANCH'], exclude: [] }
+        : { include: ['~ALL'], exclude: [] },
       ...(org
         ? {
             repository_name: {
@@ -191,6 +274,9 @@ function allNames(condition) {
 }
 
 export function rulesetProtects(existing, policy, org = false) {
+  if (policy.defaultBranch) {
+    return dynamicProtection(existing, org);
+  }
   return (
     existing?.target === 'branch' &&
     existing.enforcement === 'active' &&
@@ -217,6 +303,24 @@ export function updateRuleset(existing, policy, org) {
     throw new CliError(
       `Ruleset "${policy.name}" targets ${existing.target}; choose another --name to preserve it.`
     );
+  }
+  if (policy.defaultBranch) {
+    const narrowed = {
+      ...existing,
+      conditions: { ...existing.conditions, ref_name: defaultRef },
+    };
+    if (
+      !dynamicProtection(narrowed, org) ||
+      !sameValue(existing.conditions?.ref_name, {
+        include: ['~ALL'],
+        exclude: [],
+      })
+    ) {
+      throw new CliError(
+        'Only an active, history-only ~ALL ruleset without bypasses may be narrowed. Choose a separate --name to preserve other settings.'
+      );
+    }
+    return rulesetBody(policy, org);
   }
   const rules = new Map(existing.rules.map((rule) => [rule.type, rule]));
   for (const wanted of policy.rules) {

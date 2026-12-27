@@ -209,7 +209,14 @@ async function protect(context) {
   const document = context.flags.from
     ? await readJson(context.flags.from, 'protection policy')
     : undefined;
-  if (isScopedDocument(document)) {
+  const { defaultBranch, organizationOnly, perRepository } = context.flags;
+  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
+    throw new CliError(
+      'Dynamic scope cannot be combined with --branch or --ruleset.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (isScopedDocument(document) && !defaultBranch) {
     return protectScoped(context, target, document);
   }
   const manager = createProtectionManager({
@@ -220,6 +227,9 @@ async function protect(context) {
       : {}),
   });
   const result = await manager.protect(target, {
+    defaultBranch,
+    organizationOnly,
+    perRepository,
     name: context.flags.name,
     rules: (context.flags.rules ?? []).map(flagRule),
     document,
@@ -236,6 +246,8 @@ async function protect(context) {
   });
   if (context.flags.json) {
     printJson(context, result);
+  } else if (result.organization?.action === 'failed') {
+    context.log.error(result.organization.reason);
   } else if (result.dryRun) {
     context.log.info('Dry run: nothing was changed.');
   } else {
@@ -248,6 +260,7 @@ async function protect(context) {
     }
   }
   return (
+    result.organization?.exitCode ??
     result.repositories.find((entry) => entry.action === 'failed')?.exitCode ??
     EXIT_CODES.SUCCESS
   );
@@ -260,6 +273,7 @@ export const protectDomain = {
   usage: [
     'gh-manager protect <owner>/<repo> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> [--dry-run] [--yes]',
+    'gh-manager protect --org <organization> --default-branch [--organization-only | --per-repository]',
     'gh-manager protect --user <login> [--dry-run] [--yes]',
     'gh-manager protect <owner>/<repo> --name protection --rule pull_request',
     'gh-manager protect <owner>/<repo> --from rules.json',
