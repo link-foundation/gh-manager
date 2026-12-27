@@ -56,8 +56,9 @@ function defaultConditions(conditions, org) {
   const { repository_name: repositories, ...other } = conditions ?? {};
   return (
     sameValue(other, { ref_name: defaultRef }) &&
-    (!repositories ||
+    (repositories === undefined ||
       (org &&
+        repositories &&
         sameValue({ protected: false, ...repositories }, allRepositories)))
   );
 }
@@ -142,16 +143,27 @@ export function protectionPolicy(
       EXIT_CODES.USAGE
     );
   }
-  if (
-    defaultBranch &&
-    document &&
-    typeof document === 'object' &&
-    !Array.isArray(document)
-  ) {
+  if (defaultBranch) {
+    document = historyDocument(document, target.org);
+  }
+  const policy = resolveRules(name, rules, document);
+  if (defaultBranch) {
+    if (!historyOnly(policy.rules)) {
+      throw new CliError(
+        'Default-branch history protection allows only deletion and non_fast_forward.',
+        EXIT_CODES.USAGE
+      );
+    }
+    policy.defaultBranch = true;
+  }
+  return policy;
+}
+
+function historyDocument(document, org) {
+  if (document && typeof document === 'object' && !Array.isArray(document)) {
     const { conditions, bypass_actors, ...rest } = document;
     if (
-      (conditions !== undefined &&
-        !defaultConditions(conditions, target.org)) ||
+      (conditions !== undefined && !defaultConditions(conditions, org)) ||
       (bypass_actors !== undefined && !sameValue(bypass_actors, []))
     ) {
       throw new CliError(
@@ -161,6 +173,10 @@ export function protectionPolicy(
     }
     document = rest;
   }
+  return document;
+}
+
+function resolveRules(name, rules, document) {
   validateDocument(document);
   const resolvedName = name ?? document?.name ?? 'protection';
   if (
@@ -180,17 +196,7 @@ export function protectionPolicy(
     validateRule(rule);
     wanted.set(rule.type, rule);
   }
-  const policy = { name: resolvedName, rules: [...wanted.values()] };
-  if (defaultBranch) {
-    if (!historyOnly(policy.rules)) {
-      throw new CliError(
-        'Default-branch history protection allows only deletion and non_fast_forward.',
-        EXIT_CODES.USAGE
-      );
-    }
-    policy.defaultBranch = true;
-  }
-  return policy;
+  return { name: resolvedName, rules: [...wanted.values()] };
 }
 
 function historyOnly(rules) {

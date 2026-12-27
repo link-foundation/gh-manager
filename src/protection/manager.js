@@ -349,7 +349,10 @@ class ProtectionManager {
       entry.action === 'update' ? `${base}/${entry.id}` : base,
       { method: entry.action === 'update' ? 'PUT' : 'POST', body: entry.after }
     );
-    if (!Number.isInteger(created?.id)) {
+    if (
+      !Number.isInteger(created?.id) ||
+      (entry.action === 'update' && created.id !== entry.id)
+    ) {
       throw new CliError(
         'GitHub did not return a ruleset ID.',
         EXIT_CODES.VERIFICATION_FAILED
@@ -425,7 +428,16 @@ class ProtectionManager {
         EXIT_CODES.VERIFICATION_FAILED
       );
     }
-    return this.verifyBranch({ ...entry, default_branch: branch }, policy);
+    const evidence = await this.verifyBranch(
+      { ...entry, default_branch: branch },
+      policy
+    );
+    if ((await this.api.send(base)).default_branch !== branch) {
+      throw verificationError(
+        'The default branch changed during verification. Rerun protection.'
+      );
+    }
+    return evidence;
   }
 
   async applyClassic(entry) {
@@ -464,23 +476,28 @@ class ProtectionManager {
       return applyCleanup(this, entry, replacement);
     }
     await this.verifyRuleset(replacement, replacement.id);
-    const result = { ...entry, changed, id: replacement.id };
+
     const ref = await defaultRef(this.api, entry.repo);
     if (!ref) {
       return {
-        ...result,
+        ...entry,
         branchVerification:
           'No branches exist. Only the dynamic ruleset was verified.',
       };
     }
     const evidence = await verifyHistory(this, entry, replacement, ref);
+    if (!sameValue(ref, await defaultRef(this.api, entry.repo))) {
+      throw verificationError(
+        'The default branch or its classic protection changed during verification.'
+      );
+    }
     if (blocksPush(ref.branchProtectionRule)) {
       throw verificationError(
         `Classic protection ${ref.branchProtectionRule.pattern} may block ordinary pushes. Review --cleanup-classic.`
       );
     }
     return {
-      ...result,
+      ...entry,
       ...evidence,
       verified: true,
       ordinaryPushesAllowed: true,
@@ -538,6 +555,38 @@ class ProtectionManager {
     };
   }
 
+  async applyOrganization(plan, options) {
+    let id;
+    try {
+      id = await this.writeRuleset(plan.organization);
+    } catch (error) {
+      if (
+        options.organizationOnly ||
+        plan.policy.defaultBranch ||
+        (error.capability && error.status === 403)
+      ) {
+        return this.organizationFailure(plan, error);
+      }
+      if (!error.unavailable) {
+        throw error;
+      }
+      const fallback = await this.fallbackPlan(plan, error.message);
+      await this.approve(fallback, options);
+      return fallback;
+    }
+    try {
+      await this.verifyRuleset(plan.organization, id);
+    } catch (error) {
+      const failed = this.organizationFailure(plan, error);
+      Object.assign(failed.organization, { id, changed: true });
+      return failed;
+    }
+    return {
+      ...plan,
+      organization: { ...plan.organization, id, changed: true, verified: true },
+    };
+  }
+
   async protect(target, options = {}) {
     if (options.cleanupClassic && !options.dryRun && !options.savedPlan) {
       throw new CliError(
@@ -545,14 +594,18 @@ class ProtectionManager {
         EXIT_CODES.USAGE
       );
     }
-    let plan = await this.plan(target, options);
-    if (plan.organization?.action === 'failed') {
-      return plan;
-    }
+    const plan = await this.plan(target, options);
     if (options.dryRun) {
       await options.onPlan?.(plan);
       return { ...plan, dryRun: true };
     }
+    if (plan.organization?.action === 'failed') {
+      return plan;
+    }
+    return this.applyPlan(plan, options);
+  }
+
+  async applyPlan(plan, options) {
     if (
       plan.cleanupClassic &&
       plan.organization &&
@@ -562,37 +615,15 @@ class ProtectionManager {
     }
     await this.approve(plan, options);
     if (plan.organization && plan.organization.action !== 'already protected') {
-      let id;
-      try {
-        id = await this.writeRuleset(plan.organization);
-      } catch (error) {
-        if (
-          options.organizationOnly ||
-          plan.policy.defaultBranch ||
-          (error.capability && error.status === 403)
-        ) {
-          return this.organizationFailure(plan, error);
-        }
-        if (!error.unavailable) {
-          throw error;
-        }
-        plan = await this.fallbackPlan(plan, error.message);
-        await this.approve(plan, options);
-      }
-      if (id !== undefined) {
-        try {
-          await this.verifyRuleset(plan.organization, id);
-        } catch (error) {
-          return this.organizationFailure(plan, error);
-        }
-        plan.organization = {
-          ...plan.organization,
-          id,
-          changed: true,
-          verified: true,
-        };
+      plan = await this.applyOrganization(plan, options);
+      if (plan.organization?.action === 'failed') {
+        return plan;
       }
     }
+    return this.applyRepositories(plan, options);
+  }
+
+  async applyRepositories(plan, options) {
     const repositories = [];
     for (const entry of plan.repositories) {
       try {

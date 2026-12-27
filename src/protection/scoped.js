@@ -384,7 +384,9 @@ export function strengthenRule(current, wanted, allowed = () => true) {
 }
 
 export function activeRule(rule) {
-  return rule.enforcement === undefined || rule.enforcement === 'active';
+  return [rule.enforcement, rule.ruleset_enforcement].every(
+    (value) => value === undefined || value === 'active'
+  );
 }
 
 /** Whether any effective rule already satisfies a wanted rule. */

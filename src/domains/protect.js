@@ -212,6 +212,13 @@ async function protectScoped(context, target, document) {
   return result.action === 'blocked' ? EXIT_CODES.FAILURE : EXIT_CODES.SUCCESS;
 }
 
+function showEntry(context, entry) {
+  const show = entry.action === 'failed' ? context.log.error : context.log.info;
+  show(
+    `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
+  );
+}
+
 function showResult(context, result) {
   if (context.flags.json) {
     printJson(context, result);
@@ -221,11 +228,7 @@ function showResult(context, result) {
     context.log.info('Dry run: nothing was changed.');
   } else {
     for (const entry of result.repositories) {
-      const show =
-        entry.action === 'failed' ? context.log.error : context.log.info;
-      show(
-        `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
-      );
+      showEntry(context, entry);
     }
   }
   return (
@@ -235,12 +238,21 @@ function showResult(context, result) {
   );
 }
 
+function organizationHistory(target, document) {
+  const refs = document?.conditions?.ref_name?.include;
+  return Boolean(
+    target.org && Array.isArray(refs) && refs.includes('~DEFAULT_BRANCH')
+  );
+}
+
 async function protect(context) {
   const target = resolveTarget(context);
   const document = context.flags.from
     ? await readJson(context.flags.from, 'protection policy')
     : undefined;
-  const { defaultBranch, organizationOnly, perRepository } = context.flags;
+  const { organizationOnly, perRepository } = context.flags;
+  const defaultBranch =
+    context.flags.defaultBranch || organizationHistory(target, document);
   if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
     throw new CliError(
       'Dynamic scope cannot be combined with --branch or --ruleset.',
@@ -254,7 +266,12 @@ async function protect(context) {
       EXIT_CODES.USAGE
     );
   }
-  if (isScopedDocument(document) && !defaultBranch) {
+  if (
+    isScopedDocument(document) &&
+    !defaultBranch &&
+    !organizationOnly &&
+    !perRepository
+  ) {
     return protectScoped(context, target, document);
   }
   if (planPath && !cleanupClassic) {
@@ -263,6 +280,21 @@ async function protect(context) {
       EXIT_CODES.USAGE
     );
   }
+  return protectManaged(context, target, document, {
+    defaultBranch,
+    organizationOnly,
+    perRepository,
+    cleanupClassic,
+    planPath,
+  });
+}
+
+async function protectManaged(
+  context,
+  target,
+  document,
+  { defaultBranch, organizationOnly, perRepository, cleanupClassic, planPath }
+) {
   const manager = createProtectionManager({
     rest: context.rest,
     log: context.log,
@@ -270,7 +302,7 @@ async function protect(context) {
       ? { verificationTimeout: context.flags.timeout * 1000 }
       : {}),
   });
-  const result = await manager.protect(target, {
+  const options = {
     defaultBranch,
     organizationOnly,
     perRepository,
@@ -291,8 +323,22 @@ async function protect(context) {
           : question
       );
     },
-  });
-  return showResult(context, result);
+  };
+  try {
+    return showResult(context, await manager.protect(target, options));
+  } catch (error) {
+    if (!context.flags.json) {
+      throw error;
+    }
+    const exitCode = error.exitCode ?? EXIT_CODES.FAILURE;
+    printJson(context, {
+      target,
+      action: 'failed',
+      reason: error.message,
+      exitCode,
+    });
+    return exitCode;
+  }
 }
 
 export const protectDomain = {
@@ -314,7 +360,7 @@ export const protectDomain = {
     'Defaults: active all-branch ruleset "protection", restrict deletions, block force pushes, no bypass actors.',
     'Organization rulesets cover future repositories; classic fallback covers current branches only.',
     'Bulk runs and named ruleset updates ask for confirmation; --yes confirms non-interactively.',
-    'A --from document with conditions is a reviewed scoped ruleset: required-check drift on the selected branch is audited and the',
+    'For one repository without --default-branch, a --from document with conditions audits required-check drift and the',
     'existing repository ruleset is repaired in place, keeping its coverage, bypass actors, stronger rules and app bindings.',
   ],
   verbs: {
