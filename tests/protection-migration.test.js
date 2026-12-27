@@ -221,6 +221,17 @@ describe('reviewed migration of classic protection', () => {
     }
   });
 
+  it('does not let a confirmation callback add a stale rule to approvedIds', async () => {
+    const { review, apply, deleted } = migration();
+    await apply(await review(), {
+      confirm(plan) {
+        plan.repositories[0].approvedIds.push('id-master');
+        return true;
+      },
+    });
+    expect(deleted).toEqual(['id-main']);
+  });
+
   it('resumes after a mutation denial without deleting a second time', async () => {
     const options = { denyDelete: 'id-master' };
     const { review, apply, deleted } = migration(options);

@@ -20,7 +20,9 @@ const run = (api, ...args) =>
 describe('default-branch history protection', () => {
   it('uses one organization policy for new repositories and follows renamed defaults', async () => {
     const api = protectionApi();
-    const first = await run(api, ...org, '--from', policy);
+    const first = await runCommand(['protect', ...org, '--from', policy], {
+      github: api,
+    });
     expect(first.code).toBe(0);
     expect(writes(api)[0].body).toEqual(
       JSON.parse(readFileSync(policy, 'utf8'))
@@ -66,6 +68,20 @@ describe('default-branch history protection', () => {
         );
       }
     }
+  });
+
+  it('never creates repository copies for an organization upgrade 403 even on the legacy route', async () => {
+    const api = protectionApi({
+      reject: ({ path }) =>
+        path.startsWith('/orgs/acme/rulesets')
+          ? { status: 403, message: 'Upgrade to GitHub Team' }
+          : null,
+    });
+    const result = await runCommand(['protect', '--org', 'acme', '--yes'], {
+      github: api,
+    });
+    expect(result.code).toBe(1);
+    expect(writes(api)).toEqual([]);
   });
 
   it('narrows a local all-branch policy only after showing the diff', async () => {

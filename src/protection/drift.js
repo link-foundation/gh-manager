@@ -448,7 +448,7 @@ class RulesetDrift {
       {},
       true
     );
-    if (!head?.commit?.sha) {
+    if (!head?.commit?.sha || (head.name && head.name !== plan.branch)) {
       throw new CliError(
         `Branch ${plan.branch} does not exist in ${plan.repository}.`,
         EXIT_CODES.USAGE
@@ -608,7 +608,24 @@ class RulesetDrift {
     });
   }
 
+  async checkDefault(plan) {
+    const refs = plan.policy.conditions.ref_name;
+    if (
+      refs.include.includes('~DEFAULT_BRANCH') ||
+      refs.exclude.includes('~DEFAULT_BRANCH')
+    ) {
+      const metadata = await this.api.send(repoPath(plan.repo));
+      if (metadata.default_branch !== plan.defaultBranch) {
+        throw new CliError(
+          'The default branch changed during scoped repair. Review the new branch before continuing.',
+          EXIT_CODES.VERIFICATION_FAILED
+        );
+      }
+    }
+  }
+
   async write(plan) {
+    await this.checkDefault(plan);
     const base = this.api.base({ repo: plan.repo });
     if (plan.action === 'update') {
       const current = await this.api.send(`${base}/${plan.ruleset.id}`);

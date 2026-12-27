@@ -150,8 +150,8 @@ function candidate(rule, branch) {
     relevant &&
     rule.restrictsPushes === true &&
     !blocksPush({ ...rule, restrictsPushes: false }) &&
-    !rule.blocksCreations &&
-    !rule.restrictsReviewDismissals &&
+    rule.blocksCreations === false &&
+    rule.restrictsReviewDismissals === false &&
     allowances.every((key) => rule[key].totalCount === 0)
   );
 }
@@ -309,6 +309,13 @@ export async function applyCleanup(manager, entry, replacement) {
   );
   let state = await checkCoverage(manager, entry, replacement, removed);
   for (const id of pending) {
+    if (
+      !entry.backup.classic.some(
+        (rule) => rule.id === id && candidate(rule, state.ref.name)
+      )
+    ) {
+      throw stale();
+    }
     const data = await api.graphql(
       `
       mutation DeleteReviewedClassic($id:ID!) {

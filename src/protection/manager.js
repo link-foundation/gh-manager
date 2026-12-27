@@ -287,7 +287,10 @@ class ProtectionManager {
   }
 
   async approve(plan, options) {
-    await options.onPlan?.(plan);
+    // Confirmation callbacks must not be able to extend a reviewed ID list.
+    const reviewed = () =>
+      plan.cleanupClassic ? JSON.parse(JSON.stringify(plan)) : plan;
+    await options.onPlan?.(reviewed());
     const changes =
       plan.repositories.some((entry) =>
         ['create', 'update'].includes(entry.action)
@@ -299,7 +302,7 @@ class ProtectionManager {
       plan.cleanupClassic ||
       (changes && (plan.target.org || plan.target.user || update))
     ) {
-      if (!options.confirm || !(await options.confirm(plan))) {
+      if (!options.confirm || !(await options.confirm(reviewed()))) {
         throw new CliError(
           'Aborted: protection changes require confirmation or --yes.',
           EXIT_CODES.ABORTED

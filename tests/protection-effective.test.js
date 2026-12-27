@@ -56,6 +56,32 @@ describe('effective protection evidence', () => {
     }
   });
 
+  it('reads later pages of effective rules without paging through refs', async () => {
+    const other = Array.from({ length: 100 }, () => ({
+      type: 'required_signatures',
+    }));
+    const api = protectionApi({
+      rulesets: {
+        '/repos/acme/one/rulesets': [
+          protectionRuleset({ rules: [...other, check] }),
+        ],
+      },
+    });
+    const manager = createProtectionManager({
+      rest: api.rest,
+      verificationTimeout: 0,
+    });
+    const result = await manager.verifyBranch(
+      { repo, default_branch: 'main' },
+      { rules: [check] }
+    );
+    expect(result.verifiedBranch).toBe('main');
+    expect(api.calls.length).toBe(2);
+    expect(api.calls[1].path).toContain(
+      'rules/branches/main?per_page=100&page=2'
+    );
+  });
+
   it('samples the current default even for an existing policy and hundreds of branches', async () => {
     const api = protectionApi({
       branches: Array.from({ length: 230 }, (_, i) => ({ name: `aaa-${i}` })),
