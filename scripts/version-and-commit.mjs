@@ -202,7 +202,7 @@ async function main() {
         });
       } catch (error) {
         throw new Error(
-          'Remote main changed after validation; rerun CI on current main.',
+          'Remote main changed after validation. Start a fresh Checks and release run on main (changesets mode for pending changesets).',
           {
             cause: error,
           }

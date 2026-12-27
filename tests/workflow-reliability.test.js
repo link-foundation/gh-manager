@@ -403,10 +403,10 @@ describe('workflow reliability policy', () => {
   });
 
   it('uploads preview regeneration artifacts when screenshot rendering fails', () => {
-    const exampleAppWorkflow = readWorkflow(
-      '.github/workflows/example-app.yml'
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
     );
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
 
     expect(previewRegenJob).toContain(
       'name: Upload screenshot failure artifacts'
@@ -426,10 +426,10 @@ describe('workflow reliability policy', () => {
   });
 
   it('uses the official Playwright image for preview regeneration with browser downloads disabled', () => {
-    const exampleAppWorkflow = readWorkflow(
-      '.github/workflows/example-app.yml'
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
     );
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
     const imageVersion = previewRegenJob.match(
       /image:\s*mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64} # v([0-9.]+)-noble/
     )?.[1];
@@ -444,6 +444,35 @@ describe('workflow reliability policy', () => {
   });
 });
 
+it('hands pending previews to the release job only after successful publication', () => {
+  const app = parse(readWorkflow('.github/workflows/example-app.yml')).jobs;
+  const release = parse(readWorkflow('.github/workflows/release.yml')).jobs;
+  const preview = app['preview-regen'];
+  const resume = release['preview-regen'];
+  const context = createTestJobContext({ eventName: 'push' });
+  context.needs['preview-tools'] = { outputs: { pending: 'true' } };
+  context.needs.release = { result: 'skipped', outputs: {} };
+  expect(
+    app['preview-tools'].steps.find((step) => step.id === 'changesets').run
+  ).toBe('node scripts/check-changesets.mjs');
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(false);
+  expect(resume.uses).toBe(preview.uses);
+  expect(resume.needs).toEqual(['release']);
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs.release.result = 'success';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs.release.outputs.published = 'true';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(true);
+  context.needs.release.result = 'failure';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs['preview-tools'].outputs.pending = 'false';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(true);
+  context.github.event_name = 'pull_request';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(false);
+  context.github.event_name = 'workflow_dispatch';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(true);
+});
+
 describe('workflow artifact and writer reliability', () => {
   it('serializes main writers and retries generated pushes after rebasing', () => {
     const exampleAppWorkflow = readWorkflow(
@@ -452,7 +481,10 @@ describe('workflow artifact and writer reliability', () => {
     const releaseWorkflow = readWorkflow('.github/workflows/release.yml');
     const pushHelper = readWorkflow('scripts/push-main-with-rebase-retry.mjs');
     const versionAndCommit = readWorkflow('scripts/version-and-commit.mjs');
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
+    );
     const releaseJob = getJobBlock(releaseWorkflow, 'release');
     const instantReleaseJob = getJobBlock(releaseWorkflow, 'instant-release');
     const dockerPublishJob = getJobBlock(releaseWorkflow, 'docker-publish');
@@ -468,6 +500,7 @@ describe('workflow artifact and writer reliability', () => {
     expect(previewRegenJob).toContain(
       'node scripts/push-main-with-rebase-retry.mjs'
     );
+    expect(previewRegenJob).toContain('--defer-for-changesets true');
     expect(previewRegenJob).not.toContain('git push origin HEAD:main');
     expect(versionAndCommit).toContain(
       'node scripts/push-main-with-rebase-retry.mjs'
@@ -598,6 +631,65 @@ function getManualReleaseContext({
   context.needs.test = { result: testResult };
   return context;
 }
+it('revalidates current main after failed preflight through the ordinary changeset release', () => {
+  const { on, jobs } = parse(readWorkflow('.github/workflows/release.yml'));
+  const context = getManualReleaseContext({ releaseMode: 'changesets' });
+  const eligible = (job) => evaluateWorkflowIf(jobs[job].if, context);
+  expect(on.workflow_dispatch.inputs.release_mode.options).toContain(
+    'changesets'
+  );
+  for (const job of [
+    'detect-changes',
+    'test-compilation',
+    'check-file-line-limits',
+    'validate-docs',
+    'lint',
+    'test',
+    'npm-audit',
+    'release-preflight',
+  ]) {
+    expect(eligible(job)).toBe(true);
+    for (const result of ['failure', 'skipped', 'cancelled', 'abandoned']) {
+      context.needs[job].result = result;
+      expect(eligible('release')).toBe(false);
+    }
+    context.needs[job].result = 'success';
+  }
+  expect(eligible('release')).toBe(true);
+  expect(eligible('instant-release')).toBe(false);
+  expect(eligible('changeset-pr')).toBe(false);
+  const version = jobs.release.steps.find((step) => step.id === 'version');
+  expect(version.run).toBe(
+    'node scripts/version-and-commit.mjs --mode changeset'
+  );
+  expect(version.if).toContain("has_changesets == 'true'");
+  expect(
+    jobs.release.steps.find((step) => step.id === 'check_release').if
+  ).toBe("github.event_name == 'push'");
+  const required = jobs['pipeline-status'].steps.find(
+    (step) => step.env?.NEEDS_JSON
+  ).env.REQUIRED_SUCCESS_JOBS;
+  expect(
+    evaluateWorkflowIf(required.match(/\$\{\{([\s\S]*?)\}\}/)[1], context)
+  ).toBe(
+    'detect-changes test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight release'
+  );
+  context.cancelled = true;
+  expect(eligible('release')).toBe(false);
+  context.cancelled = false;
+  for (const ref of ['refs/heads/other', 'refs/tags/main']) {
+    context.github.ref = ref;
+    for (const job of ['release-preflight', 'npm-audit', 'release']) {
+      expect(eligible(job)).toBe(false);
+    }
+  }
+  context.github.ref = 'refs/heads/main';
+  for (const mode of ['checks', 'changeset-pr', 'instant', undefined]) {
+    context.github.event.inputs.release_mode = mode;
+    expect(eligible('release')).toBe(false);
+  }
+});
+
 describe('manual release quality gates', () => {
   it('uses the release credential job only for trusted default-branch events', () => {
     const workflow = readWorkflow('.github/workflows/release.yml');

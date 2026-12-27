@@ -17,19 +17,23 @@ import { itUnless, noPosixShell, notLinux, sandboxed } from './helpers/skip.js';
 const workflow = parse(
   readFileSync('.github/workflows/example-app.yml', 'utf8')
 );
+const writer = parse(
+  readFileSync('.github/workflows/preview-images.yml', 'utf8')
+).jobs['preview-regen'];
 const installer = readFileSync('scripts/setup-preview-gh.sh', 'utf8');
 
 describe('preview container environment', () => {
   it('checks the same container on pull requests before the main writer', () => {
     const tools = workflow.jobs['preview-tools'];
-    const writer = workflow.jobs['preview-regen'];
+    const caller = workflow.jobs['preview-regen'];
     expect(Boolean(tools)).toBe(true);
     expect(tools.container).toEqual(writer.container);
     expect(tools.if).toBe(undefined);
     expect(tools.permissions ?? workflow.permissions).toEqual({
       contents: 'read',
     });
-    expect(writer.needs).toContain('preview-tools');
+    expect(caller.uses).toBe('./.github/workflows/preview-images.yml');
+    expect(caller.needs).toContain('preview-tools');
     expect(workflow.jobs['pipeline-status'].needs).toContain('preview-tools');
     for (const job of [tools, writer]) {
       const commands = job.steps.map((step) => step.run);
@@ -120,9 +124,15 @@ curl() { printf 'invalid archive' > "\${@: -1}"; }\ntar() { echo 'unexpected ext
 describe('preview helper-only changes', () => {
   for (const event of ['pull_request', 'push']) {
     it(`runs ${event} checks for all transitive writer helpers`, () => {
+      expect(workflow.on[event].paths).toContain(
+        '.github/workflows/preview-images.yml'
+      );
       const expected = [
         'setup-preview-gh.sh',
         'check-preview-tools.sh',
+        'check-changesets.mjs',
+        'js-paths.mjs',
+        'package-info.mjs',
         'push-main-with-rebase-retry.mjs',
         'push-failure-classifier.mjs',
         'land-via-pull-request.mjs',
@@ -143,9 +153,7 @@ itUnless(sandboxed, noPosixShell)(
   () => {
     const directory = mkdtempSync(join(tmpdir(), 'preview-install-'));
     try {
-      const step = workflow.jobs['preview-regen'].steps.find(
-        ({ id }) => id === 'regenerate'
-      );
+      const step = writer.steps.find(({ id }) => id === 'regenerate');
       expect(step.env.PREVIEW_APP_INSTALLED).toBe('1');
       const script = join(directory, 'scripts', 'update-preview-images.mjs');
       mkdirSync(join(directory, 'scripts'));

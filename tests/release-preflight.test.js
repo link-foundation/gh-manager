@@ -139,12 +139,12 @@ describe('release-preflight workflow wiring', () => {
     }
   });
 
-  it('runs only on main pushes and instant releases on main', () => {
+  it('runs only on main pushes and publishing dispatches on main', () => {
     const preflightBlock = getJobBlock(WORKFLOW, 'release-preflight');
 
     expect(preflightBlock).toContain("github.ref == 'refs/heads/main' &&");
     expect(preflightBlock).toContain(
-      "github.event_name == 'workflow_dispatch' && inputs.release_mode == 'instant'"
+      "inputs.release_mode == 'instant' || inputs.release_mode == 'changesets'"
     );
     expect(preflightBlock).toContain('PREFLIGHT_MODE: release');
   });

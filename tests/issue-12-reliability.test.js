@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { itUnless, noPosixShell, sandboxed } from './helpers/skip.js';
 import { parse } from 'yaml';
 
-const job = parse(readFileSync('.github/workflows/example-app.yml', 'utf8'))
+const job = parse(readFileSync('.github/workflows/preview-images.yml', 'utf8'))
   .jobs['preview-regen'];
 
 describe('preview regeneration shell contract', () => {

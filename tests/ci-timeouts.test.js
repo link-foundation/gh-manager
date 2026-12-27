@@ -81,7 +81,7 @@ describe('CI timeout policy', () => {
     };
 
     expect(listWorkflowJobs(releaseWorkflow).sort()).toEqual(
-      [...Object.keys(expectedTimeouts), 'npm-audit'].sort()
+      [...Object.keys(expectedTimeouts), 'npm-audit', 'preview-regen'].sort()
     );
 
     expect(parse(releaseWorkflow).jobs['npm-audit'].uses).toBe(

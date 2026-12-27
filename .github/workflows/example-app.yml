@@ -3,12 +3,16 @@ name: Example app
 on:
   pull_request:
     types: [synchronize, ready_for_review]
-    paths:
+    paths: &app-paths
       - 'examples/universal-app/**'
       - 'src/**'
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/update-preview-images.mjs'
+      - 'scripts/check-changesets.mjs'
+      - 'scripts/js-paths.mjs'
+      - 'scripts/package-info.mjs'
+      - '.github/workflows/preview-images.yml'
       - 'scripts/setup-preview-gh.sh'
       - 'scripts/run-with-budget-warning.sh'
       - 'scripts/check-preview-tools.sh'
@@ -29,29 +33,7 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'examples/universal-app/**'
-      - 'src/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/update-preview-images.mjs'
-      - 'scripts/setup-preview-gh.sh'
-      - 'scripts/run-with-budget-warning.sh'
-      - 'scripts/check-preview-tools.sh'
-      - 'scripts/push-main-with-rebase-retry.mjs'
-      - 'scripts/push-failure-classifier.mjs'
-      - 'scripts/land-via-pull-request.mjs'
-      - 'scripts/run-command.mjs'
-      - 'scripts/release-metadata.mjs'
-      - 'scripts/github-actions-log.mjs'
-      - 'scripts/check-pages.sh'
-      - 'scripts/check-desktop-compat.mjs'
-      - 'scripts/deploy-pages.mjs'
-      - 'scripts/github-api.mjs'
-      - '.github/workflows/example-app.yml'
-      - '.github/actions/artifact-transport/**'
-      - 'scripts/artifact-transport.mjs'
-      - 'scripts/artifact-files.mjs'
+    paths: *app-paths
   workflow_dispatch:
 
 permissions:
@@ -340,166 +322,36 @@ jobs:
     defaults:
       run:
         shell: bash
+    outputs:
+      pending: ${{ steps.changesets.outputs.has_changesets }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Check whether release will regenerate previews
+        id: changesets
+        if: github.event_name == 'push'
+        run: node scripts/check-changesets.mjs
       - name: Install pinned GitHub CLI
         run: bash scripts/run-with-budget-warning.sh 120 "Pinned GitHub CLI setup" bash scripts/setup-preview-gh.sh
       - name: Check preview container tools
         run: bash scripts/check-preview-tools.sh
 
+  # Pending changesets reserve the validated SHA. The release workflow calls
+  # the same writer after publication, including on a fresh recovery dispatch.
   preview-regen:
     needs: [preview-tools]
-    name: Regenerate Preview Images
-    runs-on: ubuntu-24.04
-    container:
-      # Keep this release in sync with the playwright package version below.
-      # Pinned by digest (a mutable tag is arbitrary code execution in a job
-      # that holds contents: write). Re-resolve when bumping:
-      #   docker buildx imagetools inspect mcr.microsoft.com/playwright:<tag>
-      image: mcr.microsoft.com/playwright@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53 # v1.59.1-noble
-    timeout-minutes: 20
-    concurrency:
-      group: main-writer-${{ github.repository }}-main
-      cancel-in-progress: false
-      queue: max
     if: |
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       needs.preview-tools.outputs.pending == 'false') ||
       github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
-    # Container jobs run `run:` blocks with sh, which has no [[ ]].
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Regenerate against main HEAD so the bot commit lands on a
-          # fast-forward parent regardless of which trigger started the job.
-          ref: main
-          token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      # The container user (root) does not own the runner's workspace, so git
-      # refuses the checkout as dubious ownership until it is trusted.
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Install pinned GitHub CLI
-        run: bash scripts/run-with-budget-warning.sh 120 "Pinned GitHub CLI setup" bash scripts/setup-preview-gh.sh
-
-      - name: Check preview container tools
-        run: bash scripts/check-preview-tools.sh
-
-      - name: Install example app dependencies
-        run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
-
-      # Deliberately installed outside the lockfile: these tools are only used
-      # by this preview-image job and both versions are pinned exactly.
-      - name: Install browser automation dependencies
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: bash scripts/run-with-budget-warning.sh 150 "Browser automation dependency install" npm install --no-save --package-lock=false --no-audit --no-fund browser-commander@0.8.1 playwright@1.59.1 # zizmor: ignore[adhoc-packages]
-
-      - name: Regenerate preview images
-        id: regenerate
-        env:
-          PREVIEW_APP_INSTALLED: '1'
-        run: node scripts/update-preview-images.mjs
-
-      - name: Detect drift
-        id: drift
-        run: |
-          # The assignment fails the step when git fails; a test on $(...)
-          # would read the failure as no drift.
-          changes="$(git status --porcelain)"
-          if [[ -n "$changes" ]]; then
-            echo "drift=true" >> "$GITHUB_OUTPUT"
-            echo "Preview images drifted:"
-            printf '%s\n' "$changes"
-          else
-            echo "drift=false" >> "$GITHUB_OUTPUT"
-            echo "Preview images already current."
-          fi
-
-      - name: Commit drift back to main
-        id: commit
-        if: steps.drift.outputs.drift == 'true'
-        env:
-          # The dedicated actor lets required pull_request checks run when a
-          # ruleset sends this generated commit through the fallback PR. A
-          # main without such a ruleset takes a direct push with the job's own
-          # token, so the secret is optional until a ruleset is added.
-          RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
-          BUILT_IN_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SECRETS_URL: ${{ github.server_url }}/${{ github.repository }}/settings/secrets/actions
-        run: |
-          export GH_TOKEN="${RELEASE_PR_TOKEN:-$BUILT_IN_TOKEN}"
-          # Configure gh as a step-scoped Git credential helper. The checkout
-          # remains credential-free during dependency installation.
-          gh auth setup-git
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Stage only generated artifacts so unrelated changes can't leak in.
-          git add -- docs/screenshots/example-app/
-          if git diff --cached --quiet; then
-            echo "::notice::No tracked preview-image changes to commit (drift was outside expected paths)."
-            git status --porcelain
-            exit 0
-          fi
-          # Screenshot-only pushes do not match this workflow's path filter.
-          # Do not add [skip ci]: a fallback PR needs its required checks.
-          git commit -m "chore(preview): regenerate example-app preview images"
-          if [[ -n "$RELEASE_PR_TOKEN" ]]; then
-            node scripts/push-main-with-rebase-retry.mjs origin main --label preview-images
-            echo "landed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "RELEASE_PR_TOKEN is not set: pushing with the built-in GITHUB_TOKEN."
-          if ! node scripts/push-main-with-rebase-retry.mjs origin main --label preview-images; then
-            echo "::error title=Preview images need RELEASE_PR_TOKEN::The preview images changed, but main refused a push with the built-in GITHUB_TOKEN (a ruleset requires a pull request, and pull requests opened by that token do not run checks). Add a fine-grained token with Contents and Pull requests read/write access as the RELEASE_PR_TOKEN secret at $SECRETS_URL and re-run this job, or run 'npm run example:web:preview-images' locally and commit docs/screenshots/example-app/*.png."
-            exit 1
-          fi
-          echo "landed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload screenshot failure artifacts
-        if: failure()
-        uses: ./.github/actions/artifact-transport
-        with:
-          name: preview-regen-failure-${{ github.run_id }}
-          path: docs/screenshots/example-app/
-          retention-days: 7
-          if-no-files-found: error
-
-      # One outcome, one message: report what actually happened instead of
-      # claiming a commit that a failed step never made.
-      - name: Summarize regeneration result
-        if: always()
-        env:
-          REGENERATE: ${{ steps.regenerate.outcome }}
-          DRIFT: ${{ steps.drift.outputs.drift }}
-          DRIFT_OUTCOME: ${{ steps.drift.outcome }}
-          COMMIT: ${{ steps.commit.outcome }}
-          LANDED: ${{ steps.commit.outputs.landed }}
-        run: |
-          if [[ "$REGENERATE" != "success" ]]; then
-            echo "Preview images were not regenerated (step outcome: ${REGENERATE:-not run})."
-          elif [[ "$DRIFT_OUTCOME" != "success" ]]; then
-            echo "Preview drift could not be checked (step outcome: ${DRIFT_OUTCOME:-not run})."
-          elif [[ "$DRIFT" == "false" ]]; then
-            echo "::notice::Preview images are already up to date."
-          elif [[ "$COMMIT" == "success" && "$LANDED" == "true" ]]; then
-            echo "::notice::Regenerated preview images were committed to main."
-          else
-            echo "Regenerated preview images differ but were not committed (commit outcome: ${COMMIT:-not run})."
-          fi
+    uses: ./.github/workflows/preview-images.yml
+    secrets:
+      RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
 
   # Terminal status gate: runs even when the jobs above fail or are
   # cancelled, and turns a `timeout-minutes` kill (reported as cancelled)
@@ -548,7 +400,7 @@ jobs:
           REQUIRED_SUCCESS_JOBS: >-
             web-build desktop-package preview-tools
             ${{ github.event_name == 'push' && 'pages-prerequisite pages-deploy' || '' }}
-            ${{ github.event_name != 'pull_request' && 'preview-regen' || '' }}
+            ${{ github.event_name != 'pull_request' && needs.preview-tools.outputs.pending != 'true' && 'preview-regen' || '' }}
             ${{ github.event_name == 'workflow_dispatch' && vars.EXAMPLE_APP_ENABLE_ANDROID_BUILD == 'true' && 'android-build' || '' }}
             ${{ github.event_name == 'workflow_dispatch' && vars.EXAMPLE_APP_ENABLE_IOS_BUILD == 'true' && 'ios-build' || '' }}
           NEEDS_JSON: ${{ toJSON(needs) }}

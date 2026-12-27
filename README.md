@@ -1082,14 +1082,18 @@ The deployment script verifies the published page against the built artifact.
 
 ### Auto-regenerated preview screenshots
 
-The same `example-app.yml` workflow contains a `preview-regen` job that boots
+The `example-app.yml` workflow calls `preview-images.yml` to boot
 the built example app in a headless Chromium via
 [`browser-commander`](https://www.npmjs.com/package/browser-commander) +
 Playwright and writes fresh screenshots to
 `docs/screenshots/example-app/example-app-{locale}-{theme}.png` on every
-relevant push to `main` and on `workflow_dispatch`. The job checks Git status
-and reports whether a preview commit landed. The job runs in the official Playwright container with the browser
-already installed, avoiding CI stalls from live Chromium downloads.
+relevant push to `main` and on `workflow_dispatch`. When changesets are pending,
+the release workflow regenerates previews after publication so a screenshot
+commit cannot invalidate the release during CI. Manual and queued preview
+writes also check for pending changesets, including after a rebase. If
+preflight fails, [retry the pending release](docs/CONTRIBUTING.md#retry-pending-changesets-on-current-main)
+to resume regeneration. The job reports whether a preview commit landed
+and uses the official Playwright container with Chromium preinstalled.
 
 The same script is available locally:
 

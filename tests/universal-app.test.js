@@ -144,7 +144,7 @@ describe('universal React example app', () => {
 
   it('regenerates preview screenshots with browser-commander on every push to main', () => {
     const rootPackageJson = readJson('package.json');
-    const workflow = readText(workflowPath);
+    const workflow = readText('.github/workflows/preview-images.yml');
     const script = readText('scripts/update-preview-images.mjs');
     const rootReadme = readText('README.md');
 

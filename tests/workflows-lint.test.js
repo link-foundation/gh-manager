@@ -7,6 +7,7 @@ function readWorkflow(filePath) {
 
 const activeWorkflows = [
   '.github/workflows/example-app.yml',
+  '.github/workflows/preview-images.yml',
   '.github/workflows/links.yml',
   '.github/workflows/release.yml',
   '.github/workflows/security.yml',
@@ -119,6 +120,7 @@ describe('shell blocks under shellcheck', () => {
 });
 
 describe('third-party actions', () => {
+  const workflows = activeWorkflows.map((path) => [path, readWorkflow(path)]);
   // zizmor unpinned-uses: only the publishers listed in .github/zizmor.yml may
   // be referenced by tag; everything else is pinned to a full commit hash.
   it('pins actions outside the trusted publishers to a commit hash', () => {
@@ -126,17 +128,7 @@ describe('third-party actions', () => {
       /^(actions|github|docker|astral-sh|lycheeverse|zizmorcore|changesets)\//;
     const unpinned = [];
 
-    for (const [filePath, workflow] of Object.entries({
-      '.github/workflows/release.yml': releaseWorkflow,
-      '.github/workflows/example-app.yml': exampleAppWorkflow,
-      '.github/workflows/workflows.yml': workflowsWorkflow,
-      '.github/workflows/links.yml': readWorkflow(
-        '.github/workflows/links.yml'
-      ),
-      '.github/workflows/security.yml': readWorkflow(
-        '.github/workflows/security.yml'
-      ),
-    })) {
+    for (const [filePath, workflow] of workflows) {
       for (const match of workflow.matchAll(/^\s*(?:- )?uses: (\S+)$/gm)) {
         const [, reference] = match;
 
@@ -165,17 +157,7 @@ describe('third-party actions', () => {
   it('pins every container image reference to a digest', () => {
     const images = [];
 
-    for (const [filePath, workflow] of Object.entries({
-      '.github/workflows/release.yml': releaseWorkflow,
-      '.github/workflows/example-app.yml': exampleAppWorkflow,
-      '.github/workflows/workflows.yml': workflowsWorkflow,
-      '.github/workflows/links.yml': readWorkflow(
-        '.github/workflows/links.yml'
-      ),
-      '.github/workflows/security.yml': readWorkflow(
-        '.github/workflows/security.yml'
-      ),
-    })) {
+    for (const [filePath, workflow] of workflows) {
       for (const match of workflow.matchAll(/^\s*(?:- uses|image): (\S+)$/gm)) {
         const [, reference] = match;
 

@@ -18,10 +18,11 @@ on:
         default: 'checks'
         options:
           - checks
+          - changesets
           - instant
           - changeset-pr
       bump_type:
-        description: 'Manual release type'
+        description: 'Bump for instant or changeset-pr only'
         default: patch
         required: true
         type: choice
@@ -30,7 +31,7 @@ on:
           - minor
           - major
       description:
-        description: 'Manual release description (optional)'
+        description: 'Description for instant or changeset-pr only (optional)'
         required: false
         type: string
 
@@ -57,7 +58,7 @@ jobs:
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-detect-changes
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.release_mode == 'changesets'
     outputs:
       js-changed: ${{ steps.changes.outputs.js-changed }}
       docs-changed: ${{ steps.changes.outputs.docs-changed }}
@@ -317,8 +318,8 @@ jobs:
         check-file-line-limits,
       ]
     # Use !cancelled() instead of always() so cancellation propagates correctly (hive-mind issue #1278)
-    # Run for relevant code/package/workflow changes, or for an instant manual
-    # release. Skipped fast checks count as non-failures only after one of
+    # Run for relevant code/package/workflow changes, or for manual checks
+    # and releases. Skipped fast checks count as non-failures only after one of
     # those positive gates passes.
     if: |
       !cancelled() &&
@@ -327,7 +328,7 @@ jobs:
         needs.detect-changes.outputs.any-code-changed == 'true' ||
         (
           github.event_name == 'workflow_dispatch' &&
-          (github.event.inputs.release_mode == 'instant' || github.event.inputs.release_mode == 'checks')
+          (inputs.release_mode == 'instant' || inputs.release_mode == 'checks' || inputs.release_mode == 'changesets')
         )
       ) &&
       (needs.changeset-check.result == 'success' || needs.changeset-check.result == 'skipped') &&
@@ -512,7 +513,8 @@ jobs:
       inputs.release_mode == 'checks' ||
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'instant'))
+       (github.event_name == 'workflow_dispatch' &&
+        (inputs.release_mode == 'instant' || inputs.release_mode == 'changesets')))
     uses: ./.github/workflows/npm-lock-audit.yml
 
   release-preflight:
@@ -520,7 +522,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'instant'))
+       (github.event_name == 'workflow_dispatch' &&
+        (inputs.release_mode == 'instant' || inputs.release_mode == 'changesets')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -544,7 +547,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: bash scripts/preflight-credentials.sh
 
-  # Release - only runs on main after tests pass (for push events)
+  # A fresh changesets dispatch validates its own main SHA just like a push.
   release:
     name: Release
     needs:
@@ -573,7 +576,8 @@ jobs:
     if: |
       !cancelled() &&
       github.ref == 'refs/heads/main' &&
-      github.event_name == 'push' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.release_mode == 'changesets')) &&
       needs.detect-changes.result == 'success' &&
       needs.test-compilation.result == 'success' &&
       needs.check-file-line-limits.result == 'success' &&
@@ -637,6 +641,9 @@ jobs:
         run: node scripts/check-changesets.mjs
 
       - name: Check if release is needed
+        # Only pushes repair an unpublished version without a changeset.
+        # A recovery dispatch with no pending changesets must be a no-op.
+        if: github.event_name == 'push'
         id: check_release
         env:
           HAS_CHANGESETS: ${{ steps.check_changesets.outputs.has_changesets }}
@@ -695,6 +702,18 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
         run: node scripts/format-github-release.mjs --release-version "$PACKAGE_VERSION" --repository "$REPOSITORY" --commit-sha "$COMMIT_SHA"
+
+  # Resume previews only after the version commit and publication succeed.
+  preview-regen:
+    needs: [release]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      needs.release.outputs.published == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/preview-images.yml
+    secrets:
+      RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
 
   # Manual Instant Release - triggered via workflow_dispatch with instant mode
   # This job is in release.yml because npm trusted publishing
@@ -1125,6 +1144,7 @@ jobs:
       - release-preflight
       - npm-audit
       - release
+      - preview-regen
       - instant-release
       - docker-publish
       - changeset-pr
@@ -1149,13 +1169,14 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           REQUIRED_SUCCESS_JOBS: >-
-            ${{ github.event_name == 'push' && 'detect-changes test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight release' ||
+            ${{ (github.event_name == 'push' || inputs.release_mode == 'changesets') && 'detect-changes test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight release' ||
                 github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true' && 'detect-changes version-check changeset-check check-file-line-limits lint test docker-build' ||
                 github.event_name == 'pull_request' && 'detect-changes version-check' ||
                 inputs.release_mode == 'checks' && 'test-compilation check-file-line-limits lint test validate-docs npm-audit' ||
                 inputs.release_mode == 'instant' && 'test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight instant-release' || 'lint changeset-pr' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.docs-changed == 'true' && 'validate-docs check-file-line-limits lint' || '' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.js-changed == 'true' && 'test-compilation' || '' }}
+            ${{ needs.release.outputs.published == 'true' && 'preview-regen' || '' }}
             ${{ needs.docker-publish-config.outputs.enabled == 'true' && 'docker-publish-build docker-publish' || '' }}
           GH_TOKEN: ${{ github.token }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

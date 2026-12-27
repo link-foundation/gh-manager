@@ -40,7 +40,7 @@ const constraints = new Map([
   ],
   [
     'playwright@1.59.1->1.66.1',
-    'Matches the digest-pinned browser image in example-app.yml',
+    'Matches the digest-pinned browser image in preview-images.yml',
   ],
 ]);
 
