@@ -152,8 +152,9 @@ actors stay fixed to protect all branches. `--name` overrides the JSON name.
 
 For an organization, the command first tries one organization ruleset covering
 all current and future repositories. GitHub's actual API response determines
-availability; a permissions or plan denial is explained before falling back
-to repository rulesets. Organization rulesets require org admin access and
+availability. The all-branch command can fall back to repository rulesets.
+A 403 requiring a plan upgrade stops the operation and explains how to select
+the repository route explicitly. Organization rulesets require org admin access and
 `admin:org` for classic tokens (`gh auth refresh -s admin:org`). Repository
 rulesets require repository admin access or Administration write permission;
 private repositories require appropriate token access. The command uses an
@@ -185,7 +186,9 @@ shown and confirmed separately. `--dry-run` only reads and prints the plan,
 including each repository's create, update, already protected or skipped
 status. A dry run cannot predict an error GitHub returns only on creation.
 `--json` returns the plan/results as one JSON document. Writes are verified by
-re-reading the ruleset and one branch's effective rules in each repository.
+re-reading the ruleset and sampling the current default branch in each repository.
+This checks active rules and requested parameters, including required check
+contexts and app bindings. It does not enumerate or verify every branch.
 An empty repository verifies the ruleset and reports that no branch is available
 to probe. Classic protection is re-read for every branch. `--timeout <seconds>`
 sets the verification window (default 15); failed verification exits `6`.
@@ -207,6 +210,78 @@ and an optional `onPlan(plan)` callback to display the reviewed plan. Inspect
 `repositories` for per-repository failures and their `exitCode`, as one failure
 does not cancel the rest. See [the read-only organization preview](examples/protect-repositories.js).
 
+#### Default-branch history protection
+
+```bash
+gh-manager protect --org acme --default-branch --organization-only --dry-run
+gh-manager protect --org acme --organization-only --from examples/default-branch-history.json
+gh-manager protect --org acme --default-branch --per-repository --dry-run
+gh-manager protect acme/demo --default-branch
+```
+
+With `--default-branch`, the organization route installs one active branch
+ruleset covering `~ALL` repositories, including future ones. Its only ref
+is `~DEFAULT_BRANCH`, which follows renames and default changes. It has no
+exclusions or bypass actors and only blocks deletion and force pushes.
+The [example policy](examples/default-branch-history.json) also selects this
+mode with `--org`. For a single repository, specify `--default-branch`
+explicitly to distinguish this operation from a scoped drift audit.
+
+`--organization-only` forbids fallback, including for all-branch policies.
+Dynamic protection never falls back automatically. An upgrade-required 403
+reports the organization ruleset capability separately from missing access.
+Choose `--per-repository` with `--org` to install local rulesets instead.
+These track renamed defaults, but rerun for newly created repositories.
+A same-name active history-only `~ALL` rule with no bypasses can be narrowed
+after reviewing its diff. Mixed policies are preserved. The dynamic route
+never writes classic protections.
+
+Verification reads the saved scope, checks both rules by ruleset ID on the
+current default, and checks that the same ID is absent on a synthetic
+non-default branch. GitHub evaluates that name without creating a branch.
+Other effective restrictions and classic protection can still block pushes.
+`ordinaryPushesAllowed` reports what branch protection permits for a writer.
+No test push occurs. Repository permissions, token scopes and workflow logic
+still apply. In particular, **`github.ref_protected` can remain true** with
+history-only rules. A workflow that gates pushes on that flag alone may
+continue to refuse ordinary pushes.
+
+#### Reviewed classic cleanup
+
+```bash
+umask 077
+gh-manager protect --org acme --default-branch --organization-only \
+  --cleanup-classic --dry-run --json > backup.json
+cp backup.json reviewed.json
+# Review each repository and edit only approvedIds in reviewed.json.
+gh-manager protect --org acme --default-branch --organization-only \
+  --cleanup-classic --plan reviewed.json --json > results.json
+```
+
+Use the same target and route for both commands. A single repository,
+`--user`, and explicit `--per-repository` also work. Keep the original backup
+private. It includes classic patterns and actor IDs from paginated GraphQL,
+including obsolete names, plus repository and inherited rulesets. Inspect
+`backup.classic`, the proposed ruleset diff and `candidateIds`. Copy only
+approved IDs into each repository's initially empty `approvedIds` array.
+`--yes` confirms a reviewed plan and cannot select additional IDs.
+
+Only literal default or stale patterns that restrict pushes with empty
+allowances and no separate blocking policy are eligible. Wildcards, other
+live branches, mixed restrictions, tags and inherited policies are left in
+place. Archived repositories are skipped. Cleanup needs a default branch
+and administrative access. It verifies the replacement before deletion,
+rechecks the inventory around each ID and reports any remaining blockers.
+The GitHub deletion mutation has no conditional version field. Avoid
+concurrent administration while applying the plan.
+
+Inspect `deletedIds`, `alreadyAbsentIds`, `verifiedBranch` and failures per
+repository. Retry the same reviewed file after interruption. A changed
+default, edited rule or changed scope requires a fresh preview and review.
+Library callers use `defaultBranch`, `organizationOnly` or `perRepository`,
+and `cleanupClassic` with `dryRun: true`, then supply the reviewed result
+as `savedPlan` with a `confirm` callback.
+
 #### Reviewed scoped rulesets and required-check drift
 
 ```bash
@@ -218,7 +293,8 @@ gh-manager doctor link-foundation/links-notation --from .github/main-ruleset.jso
 gh-manager doctor link-foundation/links-notation --from .github/main-ruleset.json --fix --yes
 ```
 
-A `--from` document with `conditions.ref_name` is a reviewed ruleset for the
+For a repository without `--default-branch`, a `--from` document with
+`conditions.ref_name` is a reviewed ruleset for the
 branches it names, such as a main-only `required_status_checks` policy. Its
 `bypass_actors` must be empty. `--branch` selects the audited branch (default:
 the branch when the policy names exactly one, else the default branch).

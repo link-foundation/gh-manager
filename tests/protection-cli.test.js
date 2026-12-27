@@ -24,8 +24,8 @@ describe('protect command', () => {
       bypass_actors: [],
     });
     expect(
-      api.calls.some(
-        (call) => call.path === '/repos/acme/one/rules/branches/main'
+      api.calls.some((call) =>
+        call.path.startsWith('/repos/acme/one/rules/branches/main?')
       )
     ).toBe(true);
     expect(result.output).toContain('create');

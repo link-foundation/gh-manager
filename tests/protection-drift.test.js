@@ -55,6 +55,37 @@ const setting = (plan, name) =>
   plan.findings.filter((item) => item.setting === name);
 
 describe('required-check drift on the live links-notation shape', () => {
+  for (const stage of ['confirmation', 'readback']) {
+    it(`rejects a dynamic repair if the default changes during ${stage}`, async () => {
+      const repository = { default_branch: 'main' };
+      const policy = desiredPolicy();
+      policy.conditions.ref_name.include = ['~DEFAULT_BRANCH'];
+      const api = driftApi({
+        repository,
+        rulesets: [liveRuleset({ conditions: policy.conditions })],
+        onRead({ path }) {
+          if (path.endsWith('/rules/branches/main') && api.writes().length) {
+            repository.default_branch = 'trunk';
+          }
+        },
+      });
+      const service = drift(api);
+      const plan = await service.plan(repo, policy);
+      const error = await caught(
+        service.apply(plan, policy, {
+          confirm: () => {
+            if (stage === 'confirmation') {
+              repository.default_branch = 'trunk';
+            }
+            return true;
+          },
+        })
+      );
+      expect(error.exitCode).toBe(6);
+      expect(api.writes().length).toBe(stage === 'confirmation' ? 0 : 1);
+    });
+  }
+
   it('reports exactly Cpp, Swift and Kotlin missing without writing', async () => {
     const api = driftApi();
     const plan = await drift(api).plan(repo, desiredPolicy());

@@ -924,6 +924,20 @@ export type ProtectionTarget =
   | { repo: Repository; org?: never; user?: never };
 
 export interface ProtectionEntry {
+  default_branch?: string;
+  capability?: 'organization-rulesets';
+  excludedBranchSample?: string;
+  ordinaryPushesAllowed?: boolean;
+  backup?: {
+    repositoryId: string;
+    ref: { name: string; branchProtectionRule: Record<string, unknown> | null };
+    classic: Array<{ id: string; pattern: string } & Record<string, unknown>>;
+    rulesets: Record<string, unknown>[];
+  };
+  candidateIds?: string[];
+  approvedIds?: string[];
+  alreadyAbsentIds?: string[];
+  deletedIds?: string[];
   repository?: string;
   repo?: Repository;
   fork?: boolean;
@@ -944,7 +958,15 @@ export interface ProtectionEntry {
 
 export interface ProtectionPlan {
   target: ProtectionTarget;
-  policy: { name: string; rules: ProtectionRule[] };
+  policy: { name: string; rules: ProtectionRule[]; defaultBranch?: boolean };
+  inventory: Array<{
+    full_name: string;
+    default_branch?: string;
+    archived: boolean;
+    fork: boolean;
+  }>;
+  cleanupClassic?: boolean;
+  warning?: string;
   repositories: ProtectionEntry[];
   organization?: ProtectionEntry;
   fallbackReason?: string;
@@ -952,6 +974,12 @@ export interface ProtectionPlan {
 }
 
 export interface ProtectionOptions {
+  defaultBranch?: boolean;
+  organizationOnly?: boolean;
+  perRepository?: boolean;
+  cleanupClassic?: boolean;
+  /** Reviewed dry-run backup including explicit per-repository approvedIds. */
+  savedPlan?: ProtectionPlan;
   name?: string;
   /** Extra rules are additive; the defaults cannot be removed. */
   rules?: ProtectionRule[];
@@ -960,6 +988,11 @@ export interface ProtectionOptions {
     rules: ProtectionRule[];
     target?: 'branch';
     enforcement?: 'active';
+    conditions?: {
+      ref_name: { include: ['~DEFAULT_BRANCH']; exclude: [] };
+      repository_name?: { include: ['~ALL']; exclude: []; protected?: false };
+    };
+    bypass_actors?: [];
   };
   dryRun?: boolean;
   /** Required for bulk changes and updates; called again for a revised fallback plan. */

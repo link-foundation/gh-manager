@@ -52,6 +52,9 @@ function resolveTarget(context) {
 
 function showPlan(context, plan) {
   const show = context.flags.json ? context.log.debug : context.log.info;
+  if (plan.warning) {
+    context.log.warn(plan.warning);
+  }
   if (plan.fallbackReason) {
     context.log.warn(
       `Organization ruleset unavailable; falling back per repository: ${plan.fallbackReason}`
@@ -76,6 +79,11 @@ function showPlan(context, plan) {
     if (entry.before && entry.after) {
       show(
         `    diff: ${JSON.stringify({ before: entry.before, after: entry.after }, null, 2)}`
+      );
+    }
+    if (entry.backup) {
+      show(
+        `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
       );
     }
     if (entry.branches) {
@@ -204,14 +212,89 @@ async function protectScoped(context, target, document) {
   return result.action === 'blocked' ? EXIT_CODES.FAILURE : EXIT_CODES.SUCCESS;
 }
 
+function showEntry(context, entry) {
+  const show = entry.action === 'failed' ? context.log.error : context.log.info;
+  show(
+    `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
+  );
+}
+
+function showResult(context, result) {
+  if (context.flags.json) {
+    printJson(context, result);
+  } else if (result.organization?.action === 'failed') {
+    context.log.error(result.organization.reason);
+  } else if (result.dryRun) {
+    context.log.info('Dry run: nothing was changed.');
+  } else {
+    for (const entry of result.repositories) {
+      showEntry(context, entry);
+    }
+  }
+  return (
+    result.organization?.exitCode ??
+    result.repositories.find((entry) => entry.action === 'failed')?.exitCode ??
+    EXIT_CODES.SUCCESS
+  );
+}
+
+function organizationHistory(target, document) {
+  const refs = document?.conditions?.ref_name?.include;
+  return Boolean(
+    target.org && Array.isArray(refs) && refs.includes('~DEFAULT_BRANCH')
+  );
+}
+
 async function protect(context) {
   const target = resolveTarget(context);
   const document = context.flags.from
     ? await readJson(context.flags.from, 'protection policy')
     : undefined;
-  if (isScopedDocument(document)) {
+  const { organizationOnly, perRepository } = context.flags;
+  const defaultBranch =
+    context.flags.defaultBranch || organizationHistory(target, document);
+  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
+    throw new CliError(
+      'Dynamic scope cannot be combined with --branch or --ruleset.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const { cleanupClassic, plan: planPath } = context.flags;
+  if (cleanupClassic && !defaultBranch) {
+    throw new CliError(
+      '--cleanup-classic requires --default-branch.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (
+    isScopedDocument(document) &&
+    !defaultBranch &&
+    !organizationOnly &&
+    !perRepository
+  ) {
     return protectScoped(context, target, document);
   }
+  if (planPath && !cleanupClassic) {
+    throw new CliError(
+      'Use --plan with --cleanup-classic or a scoped drift policy.',
+      EXIT_CODES.USAGE
+    );
+  }
+  return protectManaged(context, target, document, {
+    defaultBranch,
+    organizationOnly,
+    perRepository,
+    cleanupClassic,
+    planPath,
+  });
+}
+
+async function protectManaged(
+  context,
+  target,
+  document,
+  { defaultBranch, organizationOnly, perRepository, cleanupClassic, planPath }
+) {
   const manager = createProtectionManager({
     rest: context.rest,
     log: context.log,
@@ -219,7 +302,14 @@ async function protect(context) {
       ? { verificationTimeout: context.flags.timeout * 1000 }
       : {}),
   });
-  const result = await manager.protect(target, {
+  const options = {
+    defaultBranch,
+    organizationOnly,
+    perRepository,
+    cleanupClassic,
+    savedPlan: planPath
+      ? await readJson(planPath, 'reviewed cleanup backup')
+      : undefined,
     name: context.flags.name,
     rules: (context.flags.rules ?? []).map(flagRule),
     document,
@@ -233,24 +323,22 @@ async function protect(context) {
           : question
       );
     },
-  });
-  if (context.flags.json) {
-    printJson(context, result);
-  } else if (result.dryRun) {
-    context.log.info('Dry run: nothing was changed.');
-  } else {
-    for (const entry of result.repositories) {
-      const show =
-        entry.action === 'failed' ? context.log.error : context.log.info;
-      show(
-        `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
-      );
+  };
+  try {
+    return showResult(context, await manager.protect(target, options));
+  } catch (error) {
+    if (!context.flags.json) {
+      throw error;
     }
+    const exitCode = error.exitCode ?? EXIT_CODES.FAILURE;
+    printJson(context, {
+      target,
+      action: 'failed',
+      reason: error.message,
+      exitCode,
+    });
+    return exitCode;
   }
-  return (
-    result.repositories.find((entry) => entry.action === 'failed')?.exitCode ??
-    EXIT_CODES.SUCCESS
-  );
 }
 
 export const protectDomain = {
@@ -260,6 +348,9 @@ export const protectDomain = {
   usage: [
     'gh-manager protect <owner>/<repo> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> [--dry-run] [--yes]',
+    'gh-manager protect --org <organization> --default-branch [--organization-only | --per-repository]',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --dry-run --json > backup.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --plan reviewed.json',
     'gh-manager protect --user <login> [--dry-run] [--yes]',
     'gh-manager protect <owner>/<repo> --name protection --rule pull_request',
     'gh-manager protect <owner>/<repo> --from rules.json',
@@ -269,7 +360,7 @@ export const protectDomain = {
     'Defaults: active all-branch ruleset "protection", restrict deletions, block force pushes, no bypass actors.',
     'Organization rulesets cover future repositories; classic fallback covers current branches only.',
     'Bulk runs and named ruleset updates ask for confirmation; --yes confirms non-interactively.',
-    'A --from document with conditions is a reviewed scoped ruleset: required-check drift on the selected branch is audited and the',
+    'For one repository without --default-branch, a --from document with conditions audits required-check drift and the',
     'existing repository ruleset is repaired in place, keeping its coverage, bypass actors, stronger rules and app bindings.',
   ],
   verbs: {

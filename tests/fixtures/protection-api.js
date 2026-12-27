@@ -1,6 +1,53 @@
 import { URL } from 'node:url';
 import { createRestClient } from '../../src/github/rest.js';
 
+function effectiveResponse({
+  path,
+  page,
+  repositories,
+  rulesets,
+  options,
+  reply,
+}) {
+  const [root, ref] = path.split('/rules/branches/');
+  const current = repositories.find(
+    (item) => root === `/repos/${item.full_name}`
+  );
+  const effective = [
+    ...(rulesets.get(`${root}/rulesets`) ?? []),
+    ...(rulesets.get('/orgs/acme/rulesets') ?? []),
+  ]
+    .filter((set) => set.enforcement === 'active' && set.target === 'branch')
+    .filter(
+      (set) =>
+        options.leak ||
+        set.conditions.ref_name.include.includes('~ALL') ||
+        decodeURIComponent(ref) === current.default_branch
+    )
+    .flatMap((set) =>
+      set.rules.map((rule) => ({ ...rule, ruleset_id: set.id }))
+    );
+  return reply(
+    options.unverified ? [] : effective.slice((page - 1) * 100, page * 100)
+  );
+}
+
+function graphqlResponse(body, repositories, options, reply) {
+  const item = repositories.find((repo) => repo.name === body.variables.name);
+  const result = options.graphql?.(body, item);
+  return reply(
+    result ?? {
+      data: {
+        repository: {
+          defaultBranchRef: options.empty
+            ? null
+            : { name: item.default_branch, branchProtectionRule: null },
+        },
+      },
+    }
+  );
+}
+
 export function protectionApi(options = {}) {
   const repositories = options.repositories ?? [repository('one')];
   const rulesets = new Map(Object.entries(options.rulesets ?? {}));
@@ -13,24 +60,34 @@ export function protectionApi(options = {}) {
     json: async () => JSON.parse(JSON.stringify(body)),
   });
 
-  function branchResponse(path, method, body) {
+  function branchResponse(path, method, body, page) {
     if (path.endsWith('/branches')) {
       return reply(
-        options.empty ? [] : [{ name: 'main' }, { name: 'feature/work' }]
+        options.empty
+          ? []
+          : (options.branches?.slice((page - 1) * 100, page * 100) ?? [
+              { name: 'main' },
+              { name: 'feature/work' },
+            ])
       );
     }
+    const branch = repositories.find(
+      (item) =>
+        path ===
+        `/repos/${item.full_name}/branches/${encodeURIComponent(item.default_branch)}`
+    );
+    if (branch && !options.empty) {
+      return reply({ name: branch.default_branch });
+    }
     if (path.includes('/rules/branches/')) {
-      const repoBase = `${path.split('/rules/branches/')[0]}/rulesets`;
-      return reply(
-        options.unverified
-          ? []
-          : [
-              ...(rulesets.get(repoBase) ?? []),
-              ...(rulesets.get('/orgs/acme/rulesets') ?? []),
-            ]
-              .filter((ruleset) => ruleset.enforcement === 'active')
-              .flatMap((ruleset) => ruleset.rules)
-      );
+      return effectiveResponse({
+        path,
+        page,
+        repositories,
+        rulesets,
+        options,
+        reply,
+      });
     }
     if (path.includes('/branches/') && path.endsWith('/protection')) {
       if (method === 'PUT') {
@@ -102,6 +159,9 @@ export function protectionApi(options = {}) {
       if (denied) {
         return reply({ message: denied.message }, denied.status);
       }
+      if (path === '/graphql') {
+        return graphqlResponse(body, repositories, options, reply);
+      }
       if (path === '/user') {
         return reply({ login: 'acme' });
       }
@@ -116,7 +176,12 @@ export function protectionApi(options = {}) {
         return reply(found);
       }
       return (
-        branchResponse(path, method, body) ??
+        branchResponse(
+          path,
+          method,
+          body,
+          Number(parsed.searchParams.get('page') ?? 1)
+        ) ??
         rulesetResponse(
           path,
           method,

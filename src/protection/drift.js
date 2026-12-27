@@ -448,7 +448,7 @@ class RulesetDrift {
       {},
       true
     );
-    if (!head?.commit?.sha) {
+    if (!head?.commit?.sha || (head.name && head.name !== plan.branch)) {
       throw new CliError(
         `Branch ${plan.branch} does not exist in ${plan.repository}.`,
         EXIT_CODES.USAGE
@@ -608,7 +608,24 @@ class RulesetDrift {
     });
   }
 
+  async checkDefault(plan) {
+    const refs = plan.policy.conditions.ref_name;
+    if (
+      refs.include.includes('~DEFAULT_BRANCH') ||
+      refs.exclude.includes('~DEFAULT_BRANCH')
+    ) {
+      const metadata = await this.api.send(repoPath(plan.repo));
+      if (metadata.default_branch !== plan.defaultBranch) {
+        throw new CliError(
+          'The default branch changed during scoped repair. Review the new branch before continuing.',
+          EXIT_CODES.VERIFICATION_FAILED
+        );
+      }
+    }
+  }
+
   async write(plan) {
+    await this.checkDefault(plan);
     const base = this.api.base({ repo: plan.repo });
     if (plan.action === 'update') {
       const current = await this.api.send(`${base}/${plan.ruleset.id}`);
@@ -650,7 +667,8 @@ class RulesetDrift {
       `the saved ruleset ${id}`
     );
     const branchPath = `${repoPath(plan.repo)}/rules/branches/${encodeURIComponent(plan.branch)}`;
-    const expected = desiredChecks(scopedPolicy(document));
+    const policy = scopedPolicy(document);
+    const expected = desiredChecks(policy);
     const pending = new Set(plan.projected?.unsatisfied ?? []);
     const effective = await this.verify(
       () => this.api.pages(branchPath),
@@ -659,8 +677,15 @@ class RulesetDrift {
           expected,
           effectiveChecks(rules, plan.classic)
         );
-        return [...now.missing, ...now.wrongIntegration].every((check) =>
-          pending.has(check.context)
+        return (
+          unsatisfiedRules(policy, rules).every((rule) =>
+            plan.findings.some(
+              (item) => item.rule === rule.type && !item.fixable
+            )
+          ) &&
+          [...now.missing, ...now.wrongIntegration].every((check) =>
+            pending.has(check.context)
+          )
         );
       },
       `effective required checks on ${plan.repository}/${plan.branch}`
@@ -724,6 +749,7 @@ class RulesetDrift {
       };
     }
     const readBack = await this.readBack(plan, id, document);
+    await this.checkDefault(plan);
     for (const item of plan.findings) {
       item.resolved = item.fixable === true;
     }
