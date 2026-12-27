@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { parse } from 'yaml';
+import { itUnless, noPosixShell, sandboxed } from './helpers/skip.js';
 import { describe, it, expect } from 'test-anywhere';
 import { readFileSync } from 'node:fs';
 
@@ -61,7 +64,9 @@ describe('optional Docker Hub publishing workflow', () => {
   it('adds a Docker publish job downstream of npm release jobs', () => {
     const configJob = getWorkflowJob(releaseWorkflow, 'docker-publish-config');
 
-    expect(configJob).toContain('needs: [release, instant-release]');
+    expect(configJob).toContain(
+      'needs: [release, instant-release, release-preflight, npm-audit]'
+    );
     expect(configJob).toContain('DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}');
     expect(configJob).toContain(
       'DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}'
@@ -92,6 +97,18 @@ describe('optional Docker Hub publishing workflow', () => {
     expect(manifestJob).toContain('docker buildx imagetools create');
     expect(manifestJob).toContain('--tag "${IMAGE}:latest"');
     expect(manifestJob).toContain('--tag "${IMAGE}:${VERSION}"');
+    expect(manifestJob).toContain('"${#digests[@]}" -ne 2');
+    expectOrdered(manifestJob, [
+      '- name: Create multi-architecture manifest',
+      '- name: Verify published multi-architecture manifests',
+    ]);
+    expect(manifestJob).toContain(
+      'docker buildx imagetools inspect --raw "${IMAGE}:${tag}"'
+    );
+    expect(manifestJob).toContain(
+      'Published manifest ${IMAGE}:${tag} must include linux/amd64 and linux/arm64'
+    );
+    expect(manifestJob).toContain('for tag in latest "${VERSION}"');
     expect(dockerHubAction).toContain(
       'org.opencontainers.image.version=${{ inputs.version }}'
     );
@@ -114,7 +131,7 @@ describe('optional Docker Hub publishing workflow', () => {
     const buildJob = getWorkflowJob(releaseWorkflow, 'docker-publish-build');
 
     expect(buildJob).toContain('platform: linux/amd64');
-    expect(buildJob).toContain('runner: ubuntu-latest');
+    expect(buildJob).toContain('runner: ubuntu-24.04');
     expect(buildJob).toContain('platform: linux/arm64');
     expect(buildJob).toContain('runner: ubuntu-24.04-arm');
     expect(buildJob).toContain('runs-on: ${{ matrix.runner }}');
@@ -123,15 +140,17 @@ describe('optional Docker Hub publishing workflow', () => {
     expect(releaseWorkflow).not.toContain('docker/setup-qemu-action');
   });
 
-  it('suppresses only DEP0005 warnings from download-artifact v8', () => {
+  it('checks artifact downloads without suppressing dependency deprecations', () => {
     const downloadSteps = getActionSteps(
       releaseWorkflow,
-      'actions/download-artifact@v8'
-    );
+      './.github/actions/artifact-transport'
+    ).filter((step) => step.includes('mode: download'));
 
     expect(downloadSteps.length).toBeGreaterThan(0);
     for (const step of downloadSteps) {
-      expect(step).toContain('NODE_OPTIONS: --disable-warning=DEP0005');
+      expect(step).toContain(
+        'NODE_OPTIONS: --pending-deprecation --throw-deprecation'
+      );
     }
   });
 });
@@ -186,3 +205,73 @@ describe('Docker publish configuration', () => {
     });
   });
 });
+
+itUnless(sandboxed, noPosixShell)(
+  'verifies direct Linux descriptors on both published tags',
+  () => {
+    const step = parse(releaseWorkflow).jobs['docker-publish'].steps.find(
+      ({ name }) => name === 'Verify published multi-architecture manifests'
+    );
+    // Published index for mcr.microsoft.com/playwright:v1.59.1-noble.
+    const valid = readFileSync('tests/fixtures/playwright-index.json', 'utf8');
+    const [amd, arm] = JSON.parse(valid).manifests;
+    const index = (...manifests) =>
+      JSON.stringify({
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.index.v1+json',
+        manifests,
+      });
+    const accepted = [
+      valid,
+      index(amd, { ...arm, platform: { ...arm.platform, variant: 'v8' } }),
+    ];
+    for (const input of [
+      ...accepted,
+      index(amd),
+      index(amd, { ...arm, artifactType: 'application/example' }),
+      index(amd, { ...arm, digest: amd.digest }),
+      index(amd, { ...arm, mediaType: 'application/unknown' }),
+      valid + valid,
+      index({
+        ...amd,
+        annotations: { 'com.example.sourcePlatform': 'linux/arm64' },
+      }),
+      index(amd, { platform: arm.platform }),
+      index(amd, {
+        ...arm,
+        annotations: { 'vnd.docker.reference.type': 'attestation-manifest' },
+      }),
+      index(amd, { ...arm, platform: { ...arm.platform, os: 'windows' } }),
+      'invalid',
+      'unreadable',
+    ]) {
+      const result = spawnSync(
+        'bash',
+        [
+          '-ec',
+          `
+docker() {
+  echo "$*" >&2
+  if [[ "$5" == example/image:latest ]]; then echo "$VALID"
+  elif [[ "$INPUT" == unreadable ]]; then echo "$VALID"; return 1
+  else echo "$INPUT"; fi
+}
+${step.run}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            VALID: valid,
+            INPUT: input,
+            IMAGE: 'example/image',
+            VERSION: 'test',
+          },
+        }
+      );
+      expect(result.stderr).toContain('inspect --raw example/image:latest');
+      expect(result.stderr).toContain('inspect --raw example/image:test');
+      expect(result.status).toBe(accepted.includes(input) ? 0 : 1);
+    }
+  }
+);

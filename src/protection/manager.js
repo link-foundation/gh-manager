@@ -169,18 +169,7 @@ class ProtectionManager {
   }
 
   async plan(target, options = {}) {
-    if (options.includeLiveBranches && !options.cleanupClassic) {
-      throw new CliError(
-        '--include-live-branches requires --cleanup-classic.',
-        EXIT_CODES.USAGE
-      );
-    }
-    if (options.cleanupClassic && !options.defaultBranch) {
-      throw new CliError(
-        '--cleanup-classic requires --default-branch.',
-        EXIT_CODES.USAGE
-      );
-    }
+    validateCleanup(options);
     const plan = await this.planProtection(
       globalThis.structuredClone(target),
       options
@@ -757,4 +746,19 @@ class ProtectionManager {
 /** Plan and apply branch protections; bulk runs and updates need confirm. */
 export function createProtectionManager(options) {
   return new ProtectionManager(options);
+}
+
+function validateCleanup(options) {
+  if (options.includeLiveBranches && !options.cleanupClassic) {
+    throw new CliError(
+      '--include-live-branches requires --cleanup-classic.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (options.cleanupClassic && !options.defaultBranch) {
+    throw new CliError(
+      '--cleanup-classic requires --default-branch.',
+      EXIT_CODES.USAGE
+    );
+  }
 }

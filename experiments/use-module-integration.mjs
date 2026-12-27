@@ -1,13 +1,12 @@
 /* eslint local/no-changelog-comments: "off" */
 
 /**
- * End-to-end guard for the use-m interop shim.
+ * Optional CDN interop probe. Run with node --test experiments/use-module-integration.mjs.
  *
  * The unit tests in use-module.test.js pin the shapes we normalise; this file
  * loads `command-stream` through the real, unpinned use-m on the same Node
  * version the release jobs run (`node-version: '24.x'`) and asserts `$` is
- * callable. Without it the interop breakage only surfaces on `main`, inside a
- * job that pushes tags and publishes to npm.
+ * callable. Release jobs use the locked offline loader covered by tests/release-offline.test.js.
  *
  * The test needs network access. When the fetch of use.js or the package
  * install fails, it records a runner skip, so offline development and
@@ -26,6 +25,7 @@ import assert from 'node:assert/strict';
 
 import {
   loadCommandStream,
+  loadUse,
   USE_M_URL,
   DEFAULT_ATTEMPTS,
   DEFAULT_TIMEOUT_MS,
@@ -65,7 +65,7 @@ test(
   async (t) => {
     let commandStream;
     try {
-      commandStream = await loadCommandStream();
+      commandStream = await loadCommandStream(await loadUse());
     } catch (error) {
       const detail = error.cause?.message ?? error.message;
       if (

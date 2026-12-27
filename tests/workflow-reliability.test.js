@@ -1,8 +1,15 @@
 import { describe, it, expect } from 'test-anywhere';
 import { readFileSync, readdirSync } from 'node:fs';
+import { parse } from 'yaml';
 
 const WORKFLOW_DIRECTORY = '.github/workflows';
-const SUPPORTED_CONCURRENCY_KEYS = new Set(['group', 'cancel-in-progress']);
+// GitHub documents `queue` although actionlint 1.7.12 does not know it yet:
+// https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+const SUPPORTED_CONCURRENCY_KEYS = new Set([
+  'group',
+  'cancel-in-progress',
+  'queue',
+]);
 
 function readWorkflow(filePath) {
   return readFileSync(filePath, 'utf8').replaceAll('\r\n', '\n');
@@ -71,7 +78,7 @@ function getJobBlock(workflow, jobName) {
 
 function getMultilineIfExpression(jobBlock) {
   const lines = jobBlock.split('\n');
-  const start = lines.findIndex((line) => line === '    if: |');
+  const start = lines.findIndex((line) => /^ {4}if: (?:\||>-)$/.test(line));
 
   if (start === -1) {
     return '';
@@ -92,10 +99,20 @@ function getMultilineIfExpression(jobBlock) {
 
 function evaluateWorkflowIf(expression, context) {
   const javaScriptExpression = expression
+    .replaceAll(
+      "contains(needs.*.result, 'failure')",
+      "Object.values(context.needs).some((job) => job.result === 'failure')"
+    )
+    .replaceAll(
+      "contains(needs.*.result, 'cancelled')",
+      "Object.values(context.needs).some((job) => job.result === 'cancelled')"
+    )
     .replaceAll('!cancelled()', '!context.cancelled')
     .replaceAll('github.event_name', 'context.github.event_name')
-    .replaceAll(
-      'github.event.inputs.release_mode',
+    .replaceAll('github.event.action', 'context.github.event.action')
+    .replaceAll('github.ref', 'context.github.ref')
+    .replace(
+      /(?:github\.event\.)?inputs\.release_mode/g,
       'context.github.event.inputs.release_mode'
     )
     .replace(
@@ -122,18 +139,18 @@ function expectOrdered(text, markers) {
 
 function expectMainWriterConcurrency(jobBlock) {
   expect(jobBlock).toContain(
-    '    concurrency:\n      group: main-writer-${{ github.repository }}-main\n      cancel-in-progress: false'
+    '    concurrency:\n      group: main-writer-${{ github.repository }}-main\n      cancel-in-progress: false\n      queue: max'
   );
 }
 
 function expectCancellableCheckConcurrency(
   jobBlock,
   jobName,
-  matrixSuffix = '',
-  cancelInProgress = 'true'
+  matrixSuffix = ''
 ) {
+  expect(jobBlock).toContain(`github.run_id }}-${jobName}${matrixSuffix}`);
   expect(jobBlock).toContain(
-    `    concurrency:\n      group: check-\${{ github.workflow }}-\${{ github.ref }}-${jobName}${matrixSuffix}\n      cancel-in-progress: ${cancelInProgress}`
+    "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}"
   );
 }
 
@@ -147,6 +164,7 @@ function createTestJobContext({
     cancelled: false,
     github: {
       event_name: eventName,
+      ref: 'refs/heads/main',
       event: {
         inputs: {
           release_mode: releaseMode,
@@ -155,6 +173,7 @@ function createTestJobContext({
     },
     needs: {
       'detect-changes': {
+        result: 'success',
         outputs: {
           'any-code-changed': 'false',
           'js-changed': 'false',
@@ -166,11 +185,63 @@ function createTestJobContext({
       'test-compilation': { result },
       lint: { result },
       'check-file-line-limits': { result },
+      'validate-docs': { result },
+      'release-preflight': { result: 'success' },
+      'npm-audit': { result: 'success' },
     },
   };
 }
 
 describe('workflow concurrency policy', () => {
+  for (const ref of ['refs/heads/main', 'refs/pull/293/merge']) {
+    it(`preserves independent runs and the writer queue on ${ref}`, () => {
+      for (const file of listWorkflowPaths()) {
+        const source = parse(readWorkflow(file));
+        for (const job of Object.values(source.jobs)) {
+          const policy = job.concurrency;
+          if (!policy) {
+            continue;
+          }
+          const group = policy.group.replaceAll('${{ github.ref }}', ref);
+          if (group.startsWith('check-')) {
+            expect(group).toContain(
+              "(github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref)"
+            );
+            expect(group).toContain(
+              "(github.event_name == 'push' && github.sha) || github.run_id"
+            );
+            const cancel = policy['cancel-in-progress'].slice(3, -2).trim();
+            for (const [event, action, shouldCancel] of [
+              ['push', '', false],
+              ['workflow_dispatch', '', false],
+              ['pull_request', 'opened', false],
+              ['pull_request', 'ready_for_review', false],
+              ['pull_request', 'synchronize', true],
+            ]) {
+              expect(
+                evaluateWorkflowIf(cancel, {
+                  github: { event_name: event, event: { action } },
+                })
+              ).toBe(shouldCancel);
+            }
+            for (const dimension of Object.keys(job.strategy?.matrix || {})) {
+              if (['include', 'exclude'].includes(dimension)) {
+                continue;
+              }
+              expect(group).toContain(`matrix.${dimension}`);
+            }
+          }
+          if (group.startsWith('main-writer-')) {
+            expect(source.concurrency).toBeUndefined();
+            expect(group).toBe('main-writer-${{ github.repository }}-main');
+            expect(policy['cancel-in-progress']).toBe(false);
+            expect(policy.queue).toBe('max');
+          }
+        }
+      }
+    });
+  }
+
   it('detects unsupported keys in a concurrency block', () => {
     const invalidWorkflow = [
       'jobs:',
@@ -179,10 +250,39 @@ describe('workflow concurrency policy', () => {
       '      group: main-writer',
       '      cancel-in-progress: false',
       '      queue: max',
+      '      cancel-in-flight: true',
       '    steps: []',
     ].join('\n');
 
-    expect(getUnsupportedConcurrencyKeys(invalidWorkflow)).toEqual(['queue']);
+    expect(getUnsupportedConcurrencyKeys(invalidWorkflow)).toEqual([
+      'cancel-in-flight',
+    ]);
+  });
+
+  it('keeps every waiting main writer in the queue', () => {
+    // With the default `queue: single`, a third writer that starts waiting
+    // cancels the one already waiting, so a due release ends up cancelled.
+    const writers = [];
+
+    for (const workflowPath of listWorkflowPaths()) {
+      const blocks = readWorkflow(workflowPath).split(/\n {4}concurrency:\n/);
+
+      for (const block of blocks.slice(1)) {
+        const settings = block.split(/\n(?! {6})/)[0];
+
+        if (settings.includes('group: main-writer-')) {
+          writers.push(settings);
+          expect(settings).toContain('cancel-in-progress: false');
+          expect(settings).toContain('queue: max');
+        }
+        // GitHub rejects the workflow when a queue may also cancel.
+        if (settings.includes('queue: max')) {
+          expect(settings).not.toContain('cancel-in-progress: true');
+        }
+      }
+    }
+
+    expect(writers.length).toBe(7);
   });
 
   it('uses only keys supported by GitHub Actions', () => {
@@ -230,16 +330,13 @@ describe('workflow concurrency policy', () => {
     ]) {
       expectCancellableCheckConcurrency(
         getJobBlock(releaseWorkflow, jobName),
-        jobName,
-        '',
-        "${{ github.ref != 'refs/heads/main' }}"
+        jobName
       );
     }
     expectCancellableCheckConcurrency(
       getJobBlock(releaseWorkflow, 'test'),
       'test',
-      '-${{ matrix.runtime }}-${{ matrix.os }}',
-      "${{ github.ref != 'refs/heads/main' }}"
+      '-${{ matrix.runtime }}-${{ matrix.os }}'
     );
 
     for (const jobName of ['web-build', 'android-build', 'ios-build']) {
@@ -281,7 +378,7 @@ describe('workflow reliability policy', () => {
         'workflow_dispatch:',
         gitDefaultBranchEnv,
         'jobs:',
-        '- uses: actions/checkout@v6',
+        '- uses: actions/checkout@v7',
       ]);
     }
   });
@@ -295,10 +392,13 @@ describe('workflow reliability policy', () => {
     expect(viteSourceHtml).toContain('src="/src/main.js"');
     expect(linksWorkflow).toContain(`--exclude-path ${viteSourceHtmlPath}`);
     expectOrdered(linksWorkflow, [
+      '--hidden',
+      '--extensions md,html',
       '--exclude-path docs/case-studies',
+      '--exclude-path dev/log',
       `--exclude-path ${viteSourceHtmlPath}`,
-      "'./**/*.md'",
-      "'./**/*.html'",
+      '--exclude-path tests/fixtures',
+      ' . || code=$?',
     ]);
   });
 
@@ -312,15 +412,17 @@ describe('workflow reliability policy', () => {
       'name: Upload screenshot failure artifacts'
     );
     expect(previewRegenJob).toContain('if: failure()');
-    expect(previewRegenJob).toContain('uses: actions/upload-artifact@v7');
+    expect(previewRegenJob).toContain(
+      'uses: ./.github/actions/artifact-transport'
+    );
     expect(previewRegenJob).toContain(
       'name: preview-regen-failure-${{ github.run_id }}'
     );
-    expect(previewRegenJob).toContain('docs/screenshots/');
-    expect(previewRegenJob).toContain('web/test-results/');
-    expect(previewRegenJob).toContain('web/playwright-report/');
+    expect(previewRegenJob).toContain('path: docs/screenshots/example-app/');
+    expect(previewRegenJob).not.toContain('web/test-results/');
+    expect(previewRegenJob).not.toContain('web/playwright-report/');
     expect(previewRegenJob).toContain('retention-days: 7');
-    expect(previewRegenJob).toContain('if-no-files-found: ignore');
+    expect(previewRegenJob).toContain('if-no-files-found: error');
   });
 
   it('uses the official Playwright image for preview regeneration with browser downloads disabled', () => {
@@ -329,7 +431,7 @@ describe('workflow reliability policy', () => {
     );
     const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
     const imageVersion = previewRegenJob.match(
-      /image:\s*mcr\.microsoft\.com\/playwright:v([0-9.]+)-noble/
+      /image:\s*mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64} # v([0-9.]+)-noble/
     )?.[1];
     const packageVersion = previewRegenJob.match(/playwright@([0-9.]+)/)?.[1];
 
@@ -340,7 +442,9 @@ describe('workflow reliability policy', () => {
     expect(previewRegenJob).not.toContain('npx playwright install');
     expect(previewRegenJob).not.toContain('~/.cache/ms-playwright');
   });
+});
 
+describe('workflow artifact and writer reliability', () => {
   it('serializes main writers and retries generated pushes after rebasing', () => {
     const exampleAppWorkflow = readWorkflow(
       '.github/workflows/example-app.yml'
@@ -376,10 +480,27 @@ describe('workflow reliability policy', () => {
     // (link-foundation/js-ai-driven-development-pipeline-template#143).
     expect(pushHelper).toContain('isBlockedByRepositoryRule');
     expect(pushHelper).toContain('landViaPullRequest');
-    // command-stream's `$` resolves on a non-zero exit code, so the caller has
-    // to check it: a swallowed push failure would report a version that only
-    // exists in the runner as released.
-    expect(versionAndCommit).toContain('pushResult.code !== 0');
+    expect(releaseJob).toContain(
+      'RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}'
+    );
+    expect(instantReleaseJob).toContain(
+      'RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}'
+    );
+    expect(previewRegenJob).toContain(
+      'RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}'
+    );
+    expect(previewRegenJob).toContain('gh auth setup-git');
+    expect(previewRegenJob).not.toContain('preview images [skip ci]');
+    expect(changesetPrJob).toContain('token: ${{ secrets.RELEASE_PR_TOKEN }}');
+    expect(changesetPrJob).toContain(
+      'RELEASE_PR_TOKEN is required to create a changeset pull request'
+    );
+    // The push helper exits non-zero only when it could not land the commit
+    // through any of its strategies; with errexit on, that exit arrives as a
+    // rejection, not a result code, so a swallowed push failure cannot report
+    // a version that only exists in the runner as released.
+    expect(versionAndCommit).toContain('Failed to push version');
+    expect(versionAndCommit).not.toContain('pushResult.code !== 0');
   });
 
   it('verifies desktop package output before uploading artifacts', () => {
@@ -442,35 +563,116 @@ describe('release workflow change gates', () => {
     'test',
     'validate-docs',
   ]) {
-    it(`skips ${jobName} for excluded-only pushes`, () => {
+    it(`runs ${jobName} for excluded-only pushes`, () => {
       const workflow = readWorkflow('.github/workflows/release.yml');
       const job = getJobBlock(workflow, jobName);
       const condition = getMultilineIfExpression(job);
       const excludedOnlyPush = createTestJobContext({ eventName: 'push' });
 
-      expect(evaluateWorkflowIf(condition, excludedOnlyPush)).toBe(false);
+      expect(evaluateWorkflowIf(condition, excludedOnlyPush)).toBe(true);
     });
   }
 });
 
-describe('manual release quality gates', () => {
-  function getManualReleaseContext({
+function getManualReleaseContext({
+  releaseMode,
+  lintResult = 'success',
+  testResult = 'success',
+  cancelled = false,
+}) {
+  const context = createTestJobContext({
+    eventName: 'workflow_dispatch',
     releaseMode,
-    lintResult = 'success',
-    testResult = 'success',
-    cancelled = false,
-  }) {
-    const context = createTestJobContext({
-      eventName: 'workflow_dispatch',
-      releaseMode,
-      result: 'skipped',
-    });
+    result: 'skipped',
+  });
 
-    context.cancelled = cancelled;
-    context.needs.lint.result = lintResult;
-    context.needs.test = { result: testResult };
-    return context;
+  context.cancelled = cancelled;
+  for (const name of [
+    'test-compilation',
+    'check-file-line-limits',
+    'validate-docs',
+  ]) {
+    context.needs[name].result = 'success';
   }
+  context.needs.lint.result = lintResult;
+  context.needs.test = { result: testResult };
+  return context;
+}
+describe('manual release quality gates', () => {
+  it('uses the release credential job only for trusted default-branch events', () => {
+    const workflow = readWorkflow('.github/workflows/release.yml');
+    const preflight = getMultilineIfExpression(
+      getJobBlock(workflow, 'release-preflight')
+    );
+    const instant = getMultilineIfExpression(
+      getJobBlock(workflow, 'instant-release')
+    );
+    for (const [eventName, ref, mode, eligible] of [
+      ['pull_request', 'refs/pull/42/merge', 'instant', false],
+      ['push', 'refs/heads/feature', undefined, false],
+      ['push', 'refs/heads/main', undefined, true],
+      ['workflow_dispatch', 'refs/tags/v1', 'instant', false],
+      ['workflow_dispatch', 'refs/heads/main', 'changeset-pr', false],
+      ['workflow_dispatch', 'refs/heads/main', 'instant', true],
+    ]) {
+      const context = getManualReleaseContext({ releaseMode: mode });
+      context.github.event_name = eventName;
+      context.github.ref = ref;
+      expect(evaluateWorkflowIf(preflight, context)).toBe(eligible);
+      expect(evaluateWorkflowIf(instant, context)).toBe(
+        eligible && eventName === 'workflow_dispatch'
+      );
+    }
+  });
+
+  it('tests docs-only pushes and requires an explicit same-run audit pass before writing a release', () => {
+    const workflow = readWorkflow('.github/workflows/release.yml');
+    const pushContext = createTestJobContext({ eventName: 'push' });
+    expect(
+      evaluateWorkflowIf(
+        getMultilineIfExpression(getJobBlock(workflow, 'test')),
+        pushContext
+      )
+    ).toBe(true);
+    for (const job of [
+      'lint',
+      'test-compilation',
+      'check-file-line-limits',
+      'validate-docs',
+    ]) {
+      pushContext.needs[job].result = 'success';
+    }
+    pushContext.needs.test = { result: 'success' };
+    const manualContext = getManualReleaseContext({ releaseMode: 'instant' });
+    for (const [job, context] of [
+      ['release', pushContext],
+      ['instant-release', manualContext],
+    ]) {
+      const block = getJobBlock(workflow, job);
+      expect(block).toContain('        npm-audit,');
+      const condition = getMultilineIfExpression(block);
+      for (const check of [
+        'test-compilation',
+        'check-file-line-limits',
+        'validate-docs',
+        'npm-audit',
+      ]) {
+        for (const result of [
+          'success',
+          'failure',
+          'skipped',
+          'cancelled',
+          'abandoned',
+        ]) {
+          context.needs[check].result = result;
+          expect(evaluateWorkflowIf(condition, context)).toBe(
+            result === 'success'
+          );
+        }
+        context.needs[check].result = 'success';
+      }
+    }
+  });
 
   it('runs lint and tests before an instant manual release', () => {
     const workflow = readWorkflow('.github/workflows/release.yml');
@@ -485,7 +687,7 @@ describe('manual release quality gates', () => {
     expect(evaluateWorkflowIf(getMultilineIfExpression(testJob), context)).toBe(
       true
     );
-    expect(instantReleaseJob).toContain('    needs: [lint, test]');
+    expect(instantReleaseJob).toContain('        release-preflight,');
     expect(
       evaluateWorkflowIf(getMultilineIfExpression(instantReleaseJob), context)
     ).toBe(true);
@@ -516,7 +718,9 @@ describe('manual release quality gates', () => {
       )
     ).toBe(false);
   });
+});
 
+describe('manual changeset pull requests', () => {
   it('waits for successful lint before creating a manual changeset PR', () => {
     const workflow = readWorkflow('.github/workflows/release.yml');
     const changesetPrJob = getJobBlock(workflow, 'changeset-pr');
@@ -559,17 +763,18 @@ describe('manual release quality gates', () => {
   }
 });
 
-describe('npm OIDC publishing', () => {
+describe('npm publish token bootstrap', () => {
+  // The first publish of a brand-new package cannot use OIDC trusted publishing
+  // (npm returns E404 because a trusted publisher can only be configured for an
+  // existing package). Every Publish-to-npm step must therefore expose an
+  // optional NODE_AUTH_TOKEN fallback sourced from secrets.NPM_TOKEN.
   for (const jobName of ['release', 'instant-release']) {
-    it(`publishes without stored npm credentials in ${jobName}`, () => {
-      const job = getJobBlock(
-        readWorkflow('.github/workflows/release.yml'),
-        jobName
-      );
+    it(`passes secrets.NPM_TOKEN as NODE_AUTH_TOKEN on the ${jobName} publish step`, () => {
+      const workflow = readWorkflow('.github/workflows/release.yml');
+      const job = getJobBlock(workflow, jobName);
+
       expect(job).toContain('node scripts/publish-to-npm.mjs');
-      expect(job).not.toContain('secrets.NPM_TOKEN');
-      expect(job).not.toContain('NODE_AUTH_TOKEN');
-      expect(job).toContain('id-token: write');
+      expect(job).toContain('NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}');
     });
   }
 });
@@ -581,7 +786,7 @@ describe('npm user config cleanup', () => {
       const job = getJobBlock(workflow, jobName);
 
       expectOrdered(job, [
-        'uses: actions/setup-node@v6',
+        'uses: actions/setup-node@v7',
         '- name: Remove deprecated npm auth config',
         '- name: Install dependencies',
       ]);
@@ -597,15 +802,16 @@ describe('install-from-package smoke test', () => {
       const job = getJobBlock(workflow, jobName);
 
       expectOrdered(job, [
-        jobName === 'release'
-          ? '- name: Publish to npm'
-          : '- name: Publish the instant release with npm OIDC',
+        '- name: Publish to npm',
         '- name: Smoke-test published npm package',
         '- name: Create GitHub Release',
       ]);
-      expect(job).toContain(
-        'node scripts/smoke-test-package.mjs --package-version "${{ steps.publish.outputs.published_version }}"'
-      );
+      // The version reaches the smoke test through an environment variable,
+      // never through an inline template expression in the run block.
+      expectOrdered(job, [
+        'PACKAGE_VERSION: ${{ steps.publish.outputs.published_version }}',
+        'node scripts/smoke-test-package.mjs --package-version "$PACKAGE_VERSION"',
+      ]);
     });
   }
 });

@@ -1,4 +1,4 @@
-// Plan (read-only) the issue #31 repair against the captured live shape.
+// Preview a repair against the recorded ruleset fixture.
 import { createRulesetDrift } from '../src/protection/drift.js';
 import { driftApi, desiredPolicy } from '../tests/fixtures/drift-api.js';
 
@@ -12,7 +12,7 @@ console.log(JSON.stringify(plan, null, 2));
 console.log('writes', api.writes().length);
 if (process.argv.includes('--apply')) {
   const result = await drift.apply(plan, desiredPolicy(), {
-    confirm: async () => true,
+    confirm: () => Promise.resolve(true),
   });
   console.log(
     JSON.stringify(result.readBack),

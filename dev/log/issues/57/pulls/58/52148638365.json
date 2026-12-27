@@ -1,0 +1,19 @@
+{
+  "conclusion": "success",
+  "createdAt": "2026-12-27T17:57:26Z",
+  "headSha": "aa3ecffbf594866a8bd4760efb8c83ae3cfabc85",
+  "jobs": [
+    {
+      "completedAt": "2026-12-27T17:57:38Z",
+      "conclusion": "success",
+      "databaseId": 161254128656,
+      "name": "Check Links",
+      "startedAt": "2026-12-27T17:57:32Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638365/job/161254128656",
+      "steps": 7
+    }
+  ],
+  "name": "Broken Link Checker",
+  "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638365"
+}

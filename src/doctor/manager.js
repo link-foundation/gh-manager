@@ -100,17 +100,13 @@ export function createDoctor({
         rulesetId,
       } = {}
     ) {
-      if ([repo, org, user].filter(Boolean).length !== 1) {
-        throw new CliError(
-          'Doctor requires exactly one repository, --user, or --org.',
-          EXIT_CODES.USAGE
-        );
-      }
-      const targets = repo
-        ? [repositoryTarget(repo)]
-        : (await repos.list({ org, user, includeArchived, includeForks })).map(
-            (item) => repositoryTarget(item.full_name)
-          );
+      const targets = await scanTargets(repos, {
+        repo,
+        org,
+        user,
+        includeArchived,
+        includeForks,
+      });
       const report = { repositories: [], dryRun, fix };
       const plans = new Map();
       for (const target of targets) {
@@ -147,13 +143,7 @@ export function createDoctor({
           .filter((f) => f.fixable)
           .map((f) => ({ repository: entry.repository, ...f }))
       );
-      if (fix && !dryRun && planned.length) {
-        if (!(await confirm(globalThis.structuredClone(planned)))) {
-          throw new CliError(
-            'Aborted: nothing was changed.',
-            EXIT_CODES.ABORTED
-          );
-        }
+      if (await confirmPlan({ fix, dryRun, planned, confirm })) {
         for (const entry of report.repositories) {
           await repairBranchRules(entry, { drift, policy, plans });
           await repairRepository(entry, { rerun, gateway, pages, runs, rest });
@@ -172,4 +162,32 @@ export function createDoctor({
       return report;
     },
   };
+}
+
+async function scanTargets(
+  repos,
+  { repo, org, user, includeArchived, includeForks }
+) {
+  if ([repo, org, user].filter(Boolean).length !== 1) {
+    throw new CliError(
+      'Doctor requires exactly one repository, --user, or --org.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const targets = repo
+    ? [repositoryTarget(repo)]
+    : (await repos.list({ org, user, includeArchived, includeForks })).map(
+        (item) => repositoryTarget(item.full_name)
+      );
+  return targets;
+}
+
+async function confirmPlan({ fix, dryRun, planned, confirm }) {
+  if (!fix || dryRun || !planned.length) {
+    return false;
+  }
+  if (!(await confirm(globalThis.structuredClone(planned)))) {
+    throw new CliError('Aborted: nothing was changed.', EXIT_CODES.ABORTED);
+  }
+  return true;
 }

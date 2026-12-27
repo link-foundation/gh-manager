@@ -123,8 +123,10 @@ describe('universal React example app', () => {
     expect(workflow).toContain('npm run example:web:build');
     expect(workflow).toContain('npm run example:desktop:package');
     expect(workflow).toContain('actions/configure-pages@v6');
-    expect(workflow).toContain('actions/upload-pages-artifact');
-    expect(workflow).toContain('actions/deploy-pages');
+    expect(workflow).toContain('name: github-pages');
+    expect(workflow).toContain(
+      'node --throw-deprecation scripts/deploy-pages.mjs'
+    );
     expect(workflow).toContain('EXAMPLE_APP_ENABLE_ANDROID_BUILD');
     expect(workflow).toContain('EXAMPLE_APP_ENABLE_IOS_BUILD');
   });
@@ -152,13 +154,11 @@ describe('universal React example app', () => {
     expect(existsSync('scripts/update-preview-images.mjs')).toBe(true);
 
     expect(workflow).toContain('preview-regen:');
-    expect(workflow).toContain(
-      'image: mcr.microsoft.com/playwright:v1.59.1-noble'
-    );
+    expect(workflow).toContain('image: mcr.microsoft.com/playwright@sha256:');
     expect(workflow).toContain('browser-commander');
     expect(workflow).not.toContain('npx playwright install');
     expect(workflow).toContain('node scripts/update-preview-images.mjs');
-    expect(workflow).toContain('[skip ci]');
+    expect(workflow).not.toMatch(/git commit .*\[skip ci\]/);
 
     expect(script).toContain("from 'browser-commander'");
     expect(script).toContain("from 'playwright'");

@@ -6,23 +6,24 @@ const { jobs } = parse(readFileSync('.github/workflows/release.yml', 'utf8'));
 
 describe('release versioning runtimes', () => {
   for (const jobName of ['release', 'instant-release', 'changeset-check']) {
-    it(`installs Node.js and pinned Deno before versioning in ${jobName}`, () => {
+    it(`selects npm and Prettier without requiring Deno before versioning in ${jobName}`, () => {
       const steps = jobs[jobName].steps;
       const versionIndex = steps.findIndex((step) =>
         /changeset:version|version-and-commit/.test(step.run ?? '')
       );
       expect(versionIndex).toBeGreaterThan(-1);
-      for (const runtime of ['actions/setup-node', 'denoland/setup-deno']) {
-        const setupIndex = steps.findIndex((step) =>
-          step.uses?.startsWith(`${runtime}@`)
-        );
-        expect(setupIndex).toBeGreaterThan(-1);
-        expect(setupIndex).toBeLessThan(versionIndex);
-        expect(steps[setupIndex].if).toBeUndefined();
-      }
-      const deno = steps.find((step) => step.uses?.startsWith('denoland/'));
-      expect(deno.uses).toMatch(/@[a-f0-9]{40}$/);
-      expect(deno.with['deno-version']).toBe('v2.x');
+      const setupIndex = steps.findIndex((step) =>
+        step.uses?.startsWith('actions/setup-node@')
+      );
+      expect(setupIndex).toBeGreaterThan(-1);
+      expect(setupIndex).toBeLessThan(versionIndex);
+      expect(
+        JSON.parse(readFileSync('.changeset/config.json', 'utf8')).format
+      ).toBe('prettier');
+      expect(
+        JSON.parse(readFileSync('package.json', 'utf8')).devEngines
+          .packageManager.name
+      ).toBe('npm');
     });
   }
 
@@ -37,7 +38,7 @@ describe('release versioning runtimes', () => {
     );
     expect(versionIndex).toBeGreaterThan(validationIndex);
     expect(job.steps[versionIndex].if).toBeUndefined();
-    expect(job.steps[versionIndex]['timeout-minutes']).toBe(5);
+    expect(job.steps[versionIndex]['timeout-minutes']).toBe(2);
     expect(jobs['pipeline-status'].needs).toContain('changeset-check');
   });
 });

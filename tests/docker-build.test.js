@@ -24,11 +24,11 @@ function getWorkflowJob(workflow, jobName) {
 describe('pull-request Docker build check', () => {
   const dockerBuildJob = getWorkflowJob(releaseWorkflow, 'docker-build');
 
-  it('runs on pull requests with code changes', () => {
+  it('validates Docker configuration even on documentation-only pull requests', () => {
     expect(dockerBuildJob).not.toBe('');
     expect(dockerBuildJob).toContain('needs: [detect-changes]');
     expect(dockerBuildJob).toContain(
-      "if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'"
+      "if: github.event_name == 'pull_request'\n"
     );
     expect(dockerBuildJob).toContain('timeout-minutes:');
   });
@@ -37,9 +37,33 @@ describe('pull-request Docker build check', () => {
     expect(dockerBuildJob).toContain('uses: docker/build-push-action@v7');
     expect(dockerBuildJob).toContain('push: false');
     expect(dockerBuildJob).toContain('load: true');
-    expect(dockerBuildJob).toContain('cache-from: type=gha');
-    expect(dockerBuildJob).toContain('cache-to: type=gha,mode=max');
+    expect(dockerBuildJob).toContain('cache-from: type=gha,scope=docker-image');
+    expect(dockerBuildJob).not.toContain('cache-to:');
     expect(dockerBuildJob).not.toContain('DOCKERHUB_TOKEN');
+  });
+
+  it('scopes every gha cache exchange in the repository', () => {
+    // Without a scope every build writes the same default `buildkit` cache
+    // object, so concurrent builds overwrite each other and the mode=max
+    // layer exports crowd the repository-wide 10 GB LRU pool.
+    const sources = [
+      releaseWorkflow,
+      ...['links.yml', 'security.yml', 'workflows.yml', 'example-app.yml'].map(
+        (name) => readFileSync(`.github/workflows/${name}`, 'utf8')
+      ),
+      readFileSync('.github/actions/publish-dockerhub/action.yml', 'utf8'),
+    ];
+    const unscoped = [];
+
+    for (const [sourceIndex, source] of sources.entries()) {
+      for (const match of source.matchAll(/cache-(?:from|to): *[^\n]*/g)) {
+        if (/type=gha/.test(match[0]) && !/scope=/.test(match[0])) {
+          unscoped.push(`source ${sourceIndex}: ${match[0].trim()}`);
+        }
+      }
+    }
+
+    expect(unscoped).toEqual([]);
   });
 
   it('builds the image before any release job runs', () => {
@@ -49,7 +73,9 @@ describe('pull-request Docker build check', () => {
       releaseWorkflow,
       'docker-publish-config'
     );
-    expect(publishConfigJob).toContain('needs: [release, instant-release]');
+    expect(publishConfigJob).toContain(
+      'needs: [release, instant-release, release-preflight, npm-audit]'
+    );
     expect(dockerBuildJob).not.toContain('release');
   });
 });
@@ -62,6 +88,14 @@ describe('Docker build configuration', () => {
     expect(config.errors).toEqual([]);
     expect(config.dockerfile).toBe('./Dockerfile');
     expect(config.context).toBe('.');
+  });
+
+  it('fails an explicitly configured missing Dockerfile', () => {
+    const config = evaluateDockerBuildConfig({
+      env: { DOCKERFILE: 'missing.Dockerfile' },
+    });
+    expect(config.enabled).toBe(false);
+    expect(config.errors[0]).toContain('missing.Dockerfile');
   });
 
   it('enables the build when a Dockerfile exists', () => {

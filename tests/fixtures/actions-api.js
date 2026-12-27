@@ -72,7 +72,7 @@ export function actionsApi({
       };
       calls.push(call);
       let body;
-      let status = 200;
+      let status;
       const custom = routes[`${call.method} ${path}`] ?? routes[path];
       if (custom) {
         const result =

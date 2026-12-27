@@ -1,0 +1,18 @@
+{
+  pin: '@types/node@24.19.5',
+  latest: '26.6.12',
+  reason: 'Matches the Node 24 runtime used for release jobs',
+  status: 'constrained'
+}
+{
+  pin: 'browser-commander@0.8.1',
+  latest: '0.37.2',
+  reason: 'The preview uses Playwright 1.59.1. Browser Commander 0.37 requires Playwright >=1.65.2 and Node >=26.14',
+  status: 'constrained'
+}
+{
+  pin: 'playwright@1.59.1',
+  latest: '1.66.1',
+  reason: 'Matches the digest-pinned browser image in example-app.yml',
+  status: 'constrained'
+}

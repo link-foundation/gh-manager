@@ -1,0 +1,4 @@
+js/shell-command-injection-from-environment	experiments/test-changeset-scripts.mjs	52
+js/incomplete-sanitization	scripts/version-and-commit.mjs	273
+js/incomplete-url-substring-sanitization	scripts/format-release-notes.mjs	102
+js/incomplete-url-substring-sanitization	docs/case-studies/issue-3/original-format-release-notes.mjs	87

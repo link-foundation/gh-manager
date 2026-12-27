@@ -58,39 +58,7 @@ export function doctorApi({
         })),
       },
     },
-    '/repos/acme/one/actions/workflows': { status: 200, body: { workflows } },
-    '/repos/acme/one/actions/runs/1': () => ({ status: 200, body: run }),
-    '/repos/acme/one/actions/runs/1/jobs': {
-      status: 200,
-      body: {
-        jobs: [
-          { id: 2, name: 'Check', status: 'completed', conclusion: 'failure' },
-          { id: 3, name: 'Good', status: 'completed', conclusion: 'success' },
-          ...(otherFailure
-            ? [
-                {
-                  id: 4,
-                  name: 'Other',
-                  status: 'completed',
-                  conclusion: 'failure',
-                },
-              ]
-            : []),
-        ],
-      },
-    },
-    '/repos/acme/one/actions/jobs/2/logs': {
-      status: logsMissing ? 410 : 200,
-      body: log,
-    },
-    '/repos/acme/one/actions/jobs/3/logs': {
-      status: 200,
-      body: 'Get Pages site failed',
-    },
-    '/repos/acme/one/actions/jobs/4/logs': {
-      status: 200,
-      body: 'unrelated authentication failure',
-    },
+    ...actionRoutes({ workflows, run, otherFailure, logsMissing, log }),
     '/repos/acme/one/pages': () =>
       pages ? { status: 200, body: pages } : { status: 404, body: {} },
     '/repos/acme/one/code-scanning/default-setup': () => ({
@@ -156,6 +124,56 @@ export function doctorApi({
     routes[`/repos/acme/one/git/blobs/${index}`] = blob;
     routes[`/repos/acme/one/contents/${path}`] = blob;
   }
+  const rest = mockRest(calls, routes);
+  return {
+    rest,
+    calls,
+    routes: page.routes,
+    run,
+    state: page.state,
+    writes: () => calls.filter((c) => c.method !== 'GET'),
+  };
+}
+
+function actionRoutes({ workflows, run, otherFailure, logsMissing, log }) {
+  return {
+    '/repos/acme/one/actions/workflows': { status: 200, body: { workflows } },
+    '/repos/acme/one/actions/runs/1': () => ({ status: 200, body: run }),
+    '/repos/acme/one/actions/runs/1/jobs': {
+      status: 200,
+      body: {
+        jobs: [
+          { id: 2, name: 'Check', status: 'completed', conclusion: 'failure' },
+          { id: 3, name: 'Good', status: 'completed', conclusion: 'success' },
+          ...(otherFailure
+            ? [
+                {
+                  id: 4,
+                  name: 'Other',
+                  status: 'completed',
+                  conclusion: 'failure',
+                },
+              ]
+            : []),
+        ],
+      },
+    },
+    '/repos/acme/one/actions/jobs/2/logs': {
+      status: logsMissing ? 410 : 200,
+      body: log,
+    },
+    '/repos/acme/one/actions/jobs/3/logs': {
+      status: 200,
+      body: 'Get Pages site failed',
+    },
+    '/repos/acme/one/actions/jobs/4/logs': {
+      status: 200,
+      body: 'unrelated authentication failure',
+    },
+  };
+}
+
+function mockRest(calls, routes) {
   const rest = createRestClient({
     token: 'fake',
     fetch: async (url, options = {}) => {
@@ -184,12 +202,5 @@ export function doctorApi({
       };
     },
   });
-  return {
-    rest,
-    calls,
-    routes: page.routes,
-    run,
-    state: page.state,
-    writes: () => calls.filter((c) => c.method !== 'GET'),
-  };
+  return rest;
 }

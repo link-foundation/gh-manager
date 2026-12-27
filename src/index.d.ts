@@ -845,11 +845,7 @@ export declare function createRunManager(
 ): RunManager;
 
 export type SecretHealthStatus =
-  | 'ok'
-  | 'auth-failing'
-  | 'unknown'
-  | 'expiring'
-  | 'expired';
+  'ok' | 'auth-failing' | 'unknown' | 'expiring' | 'expired';
 export interface SecretHealthEvidence {
   repository: string;
   workflow?: string;

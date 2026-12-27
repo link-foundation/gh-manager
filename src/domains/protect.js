@@ -146,11 +146,7 @@ export function showDriftPlan(log, plan) {
       `  required checks: ${plan.checks.effective.length} effective, missing ${plan.checks.missing.join(', ') || 'none'}${plan.checks.wrongIntegration.length ? `, wrong app ${plan.checks.wrongIntegration.join(', ')}` : ''}`
     );
   }
-  for (const item of plan.findings) {
-    log.info(
-      `  ${item.setting}${item.context ? ` ${item.context}` : ''}: ${item.current} -> ${item.required}; ${item.resolved ? 'fixed and verified' : item.fixable ? 'fix planned' : 'manual action required'}${item.reason ? `; ${item.reason}` : ''}`
-    );
-  }
+  printDriftFindings(log, plan);
   for (const warning of plan.warnings) {
     log.warn(`  ${warning}`);
   }
@@ -178,18 +174,7 @@ export function showDriftPlan(log, plan) {
  */
 async function protectScoped(context, target, document) {
   const { flags } = context;
-  if (!target.repo) {
-    throw new CliError(
-      'A scoped policy (with conditions) audits one repository; pass <owner>/<repo>.',
-      EXIT_CODES.USAGE
-    );
-  }
-  if (flags.name || flags.rules?.length) {
-    throw new CliError(
-      'Scoped policies take their name and rules from --from; drop --name and --rule.',
-      EXIT_CODES.USAGE
-    );
-  }
+  validateScopedTarget(target, flags);
   const savedPlan = flags.plan
     ? await readJson(flags.plan, 'saved plan')
     : undefined;
@@ -414,3 +399,26 @@ export const protectDomain = {
     apply: { summary: 'Plan, confirm and apply protections', run: protect },
   },
 };
+
+function printDriftFindings(log, plan) {
+  for (const item of plan.findings) {
+    log.info(
+      `  ${item.setting}${item.context ? ` ${item.context}` : ''}: ${item.current} -> ${item.required}; ${item.resolved ? 'fixed and verified' : item.fixable ? 'fix planned' : 'manual action required'}${item.reason ? `; ${item.reason}` : ''}`
+    );
+  }
+}
+
+function validateScopedTarget(target, flags) {
+  if (!target.repo) {
+    throw new CliError(
+      'A scoped policy (with conditions) audits one repository; pass <owner>/<repo>.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (flags.name || flags.rules?.length) {
+    throw new CliError(
+      'Scoped policies take their name and rules from --from; drop --name and --rule.',
+      EXIT_CODES.USAGE
+    );
+  }
+}

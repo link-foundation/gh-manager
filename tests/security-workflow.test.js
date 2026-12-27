@@ -1,11 +1,17 @@
 import { describe, it, expect } from 'test-anywhere';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { parse } from 'yaml';
 import { join, relative } from 'node:path';
 
 const workflowPath = '.github/workflows/security.yml';
 const workflow = existsSync(workflowPath)
   ? readFileSync(workflowPath, 'utf8').replaceAll('\r\n', '\n')
   : '';
+
+const npmAuditWorkflow = readFileSync(
+  '.github/workflows/npm-lock-audit.yml',
+  'utf8'
+);
 
 function getJobBlock(jobName) {
   const lines = workflow.split('\n');
@@ -50,19 +56,24 @@ describe('security workflow', () => {
     expect(workflow).toContain('  workflow_dispatch:');
   });
 
+  it('keeps push and PR paths identical without anchors that limit zizmor', () => {
+    const { push, pull_request: pr } = parse(workflow).on;
+    expect(push.paths.length).toBeGreaterThan(0);
+    expect(pr.paths).toEqual(push.paths);
+    expect(workflow).not.toMatch(/paths:\s+[&*]/);
+  });
+
   it('analyzes JavaScript and GitHub Actions with CodeQL', () => {
     const codeql = getJobBlock('codeql');
 
     expect(codeql).toContain('    timeout-minutes: 30');
+    expect(codeql).toContain('trap-caching: false');
     expect(codeql).toContain(
-      '      group: check-${{ github.workflow }}-${{ github.ref }}-codeql-${{ matrix.language }}\n      cancel-in-progress: true'
-    );
-    expect(codeql).toContain(
-      '        language: [javascript-typescript, actions]'
+      '        language: ${{ fromJSON(needs.scope.outputs.languages) }}'
     );
     expect(codeql).toContain('      actions: read');
     expect(codeql).toContain('      security-events: write');
-    expect(codeql).toContain('uses: actions/checkout@v6');
+    expect(codeql).toContain('uses: actions/checkout@v7');
     expect(codeql).toContain('uses: github/codeql-action/init@v4');
     expect(codeql).toContain('languages: ${{ matrix.language }}');
     expect(codeql).toContain('uses: github/codeql-action/autobuild@v4');
@@ -75,10 +86,11 @@ describe('security workflow', () => {
     expect(dependencyReview).toContain(
       "    if: github.event_name == 'pull_request'"
     );
-    expect(dependencyReview).toContain('    timeout-minutes: 10');
+    expect(dependencyReview).toContain('needs: [dependency-graph]');
     expect(dependencyReview).toContain(
-      '      group: check-${{ github.workflow }}-${{ github.ref }}-dependency-review\n      cancel-in-progress: true'
+      "needs.dependency-graph.outputs.enabled == 'true'"
     );
+    expect(dependencyReview).toContain('    timeout-minutes: 10');
     expect(dependencyReview).toContain('      pull-requests: write');
     expect(dependencyReview).toContain(
       'uses: actions/dependency-review-action@v5'
@@ -89,9 +101,23 @@ describe('security workflow', () => {
     );
   });
 
+  it('probes the graph on every event, requiring it outside PRs', () => {
+    const graph = getJobBlock('dependency-graph');
+    expect(graph).toContain('scripts/check-dependency-graph.sh');
+    expect(graph).toContain(
+      "REQUIRE_GRAPH: ${{ github.event_name != 'pull_request' && '1' || '0' }}"
+    );
+    expect(graph).toContain(
+      'BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}'
+    );
+    expect(getJobBlock('pipeline-status')).toContain(
+      '      - dependency-graph'
+    );
+  });
+
   it('fails closed on high-severity advisories in every npm lock', () => {
-    const audit = getJobBlock('npm-audit');
-    const directoryList = audit.match(/directory: \[([^\]]+)\]/)?.[1] ?? '';
+    const audit = npmAuditWorkflow;
+    const directoryList = audit.match(/directory:\s*\[([^\]]+)\]/)?.[1] ?? '';
     const auditedLocks = directoryList
       .split(',')
       .map((directory) => directory.trim().replace(/^['"]|['"]$/g, ''))
@@ -104,12 +130,51 @@ describe('security workflow', () => {
       .sort();
 
     expect(auditedLocks).toEqual(listPackageLocks());
+    expect(getJobBlock('npm-audit')).toContain(
+      'uses: ./.github/workflows/npm-lock-audit.yml'
+    );
     expect(audit).toContain('    timeout-minutes: 10');
-    expect(audit).toContain('uses: actions/setup-node@v6');
+    expect(audit).toContain('uses: actions/setup-node@v7');
     expect(audit).toContain('node-version: 24');
     expect(audit).toContain('working-directory: ${{ matrix.directory }}');
     expect(audit).toContain(
-      'run: npm audit --package-lock-only --audit-level=high'
+      'node "$GITHUB_WORKSPACE/scripts/npm-audit-report.mjs"'
+    );
+    expect(audit).toContain('AUDIT_DIR: ${{ matrix.directory }}');
+    expect(audit).toContain('AUDIT_LEVEL: high');
+  });
+
+  it('uses the audit matrix for live registry checks and rejects deprecations on schedule', () => {
+    const audit = npmAuditWorkflow;
+    const live = audit.split('- name: Check live npm deprecations')[1];
+    expect(live).toContain('working-directory: ${{ matrix.directory }}');
+    expect(live).toContain(
+      "DEPRECATED_FAIL: ${{ github.event_name == 'schedule' && 'true' || 'false' }}"
+    );
+    expect(live).toContain(
+      'node "$GITHUB_WORKSPACE/scripts/check-deprecated-packages.mjs" package-lock.json'
     );
   });
+
+  // `--audit-level=high` alone exits 0 on a moderate advisory and
+  // says nothing, so the scheduled run was green while four were open.
+  it('reports advisories below the gate and fails fixable ones weekly', () => {
+    const audit = npmAuditWorkflow;
+    expect(audit).not.toContain('--audit-level=high');
+    expect(audit).toContain(
+      "AUDIT_FIXABLE_LEVEL: ${{ github.event_name == 'schedule' && 'moderate' || '' }}"
+    );
+    expect(workflow).toMatch(/^ {2}schedule:\n {4}- cron: '0 6 \* \* 1'$/m);
+  });
+});
+
+it('excludes archived source while scanning shipped examples', () => {
+  expect(workflow).toContain('config-file: ./.github/codeql/codeql-config.yml');
+  const config = readFileSync('.github/codeql/codeql-config.yml', 'utf8');
+  expect(config).toContain('paths-ignore:');
+  expect(config).toContain(
+    'docs/case-studies/issue-3/original-format-release-notes.mjs'
+  );
+  expect(config).not.toMatch(/- experiments\b/);
+  expect(config).not.toMatch(/- examples\b/);
 });

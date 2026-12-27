@@ -1,0 +1,90 @@
+{
+  pin: '@changesets/cli@3.0.3',
+  latest: '3.2.0',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update @changesets/cli@3.0.3 to 3.2.0
+{
+  pin: '@types/node@24.19.5',
+  latest: '26.6.12',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update @types/node@24.19.5 to 26.6.12
+{
+  pin: 'command-stream@2.4.0',
+  latest: '4.0.3',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update command-stream@2.4.0 to 4.0.3
+{
+  pin: 'eslint-config-prettier@10.1.8',
+  latest: '10.2.0',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update eslint-config-prettier@10.1.8 to 10.2.0
+{
+  pin: 'eslint-plugin-prettier@5.5.4',
+  latest: '5.5.7',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update eslint-plugin-prettier@5.5.4 to 5.5.7
+{
+  pin: 'jscpd@5.4.0',
+  latest: '5.4.4',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update jscpd@5.4.0 to 5.4.4
+{
+  pin: 'linkedom@0.18.13',
+  latest: '0.18.15',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update linkedom@0.18.13 to 0.18.15
+{
+  pin: 'lino-arguments@0.4.0',
+  latest: '0.4.1',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update lino-arguments@0.4.0 to 0.4.1
+{
+  pin: 'lint-staged@16.4.0',
+  latest: '17.7.1',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update lint-staged@16.4.0 to 17.7.1
+{
+  pin: 'test-anywhere@0.8.48',
+  latest: '0.9.1',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update test-anywhere@0.8.48 to 0.9.1
+{
+  pin: 'browser-commander@0.8.1',
+  latest: '0.37.2',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update browser-commander@0.8.1 to 0.37.2
+{
+  pin: 'playwright@1.59.1',
+  latest: '1.66.1',
+  reason: 'Matches the digest-pinned browser image in example-app.yml',
+  status: 'constrained'
+}
+{
+  pin: 'secretlint@15.3.0',
+  latest: '15.4.0',
+  reason: undefined,
+  status: 'drift'
+}
+::warning::Update secretlint@15.3.0 to 15.4.0

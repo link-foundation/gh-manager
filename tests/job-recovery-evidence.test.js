@@ -90,6 +90,8 @@ describe('fallback evidence completeness and races', () => {
       );
     });
   }
+});
+describe('Recovery evidence freshness', () => {
   it('refuses evidence if the run changes during discovery', async () => {
     let reads = 0;
     const api = jobRecoveryApi({

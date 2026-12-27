@@ -1,18 +1,18 @@
 import { describe, it, expect } from 'test-anywhere';
-import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import {
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  chmodSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { itUnless, sandboxed, noPosixShell } from './helpers/skip.js';
 
 const ACTION_PATH = '.github/actions/setup-buildx-resilient/action.yml';
 const action = readFileSync(ACTION_PATH, 'utf8');
-
-// The subprocess-driven cases need run/write/env access to drive the real
-// pre-pull script through a mock `docker`. Deno's CI invokes tests with
-// `deno test --allow-read` only, so they can't execute there — node and bun
-// run the full suite, and experiments/test-issue75-buildx-mirror-fallback.sh
-// covers the same logic offline. The static action.yml checks run everywhere.
-const CAN_RUN_SUBPROCESS = typeof globalThis.Deno === 'undefined';
 
 // Extract the first `run: |` block verbatim from the action so the test drives
 // the real pre-pull script (not a copy that can drift out of sync). The block
@@ -70,7 +70,7 @@ esac
 function runCase({ canonicalOk, mirrorOk }) {
   const work = mkdtempSync(join(tmpdir(), 'buildx-resilient-'));
   const bin = join(work, 'bin');
-  execFileSync('mkdir', ['-p', bin]);
+  mkdirSync(bin);
 
   const scriptPath = join(work, 'prepull.sh');
   writeFileSync(scriptPath, extractPrepullScript(action));
@@ -86,30 +86,27 @@ function runCase({ canonicalOk, mirrorOk }) {
     writeFileSync(file, '');
   }
 
-  let status = 0;
-  let output = '';
-  try {
-    output = execFileSync('bash', [scriptPath], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        BUILDKIT_IMAGE: 'moby/buildkit:buildx-stable-1',
-        REGISTRY_MIRROR: 'mirror.gcr.io',
-        VERBOSE: 'false',
-        PREPULL_ATTEMPTS: '2',
-        PREPULL_DELAY: '1',
-        CANONICAL_OK: canonicalOk ? '1' : '0',
-        MIRROR_OK: mirrorOk ? '1' : '0',
-        DOCKER_CALLS: calls,
-        DOCKER_PULLED: pulled,
-        DOCKER_TAGGED: tagged,
-      },
-    });
-  } catch (error) {
-    status = error.status ?? 1;
-    output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
-  }
+  const { status, stdout, stderr } = spawnSync('bash', [scriptPath], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      BUILDKIT_IMAGE: 'moby/buildkit:buildx-stable-1',
+      REGISTRY_MIRROR: 'mirror.gcr.io',
+      VERBOSE: 'false',
+      PREPULL_ATTEMPTS: '2',
+      PREPULL_DELAY: '1',
+      CANONICAL_OK: canonicalOk ? '1' : '0',
+      MIRROR_OK: mirrorOk ? '1' : '0',
+      DOCKER_CALLS: calls,
+      DOCKER_PULLED: pulled,
+      DOCKER_TAGGED: tagged,
+    },
+  });
+  const output = stdout + stderr;
+  expect((stderr.match(/Error response from daemon/g) ?? []).length).toBe(
+    canonicalOk ? 0 : mirrorOk ? 2 : 4
+  );
 
   return {
     status,
@@ -120,39 +117,48 @@ function runCase({ canonicalOk, mirrorOk }) {
   };
 }
 
-const describeSubprocess = CAN_RUN_SUBPROCESS ? describe : () => {};
+describe('setup-buildx-resilient pre-pull script', () => {
+  // Node and Bun on Windows CI have Git Bash on PATH.
+  const shell = globalThis.Deno ? noPosixShell : null;
+  itUnless(sandboxed, shell)(
+    'caches the canonical image and never touches the mirror when Docker Hub is healthy',
+    () => {
+      const result = runCase({ canonicalOk: true, mirrorOk: false });
 
-describeSubprocess('setup-buildx-resilient pre-pull script', () => {
-  it('caches the canonical image and never touches the mirror when Docker Hub is healthy', () => {
-    const result = runCase({ canonicalOk: true, mirrorOk: false });
+      expect(result.status).toBe(0);
+      expect(result.pulled).toContain('moby/buildkit:buildx-stable-1');
+      expect(result.calls).not.toContain('mirror.gcr.io');
+      expect(result.tagged.trim()).toBe('');
+    }
+  );
 
-    expect(result.status).toBe(0);
-    expect(result.pulled).toContain('moby/buildkit:buildx-stable-1');
-    expect(result.calls).not.toContain('mirror.gcr.io');
-    expect(result.tagged.trim()).toBe('');
-  });
+  itUnless(sandboxed, shell)(
+    'recovers via the mirror and re-tags to canonical when Docker Hub is down',
+    () => {
+      const result = runCase({ canonicalOk: false, mirrorOk: true });
 
-  it('recovers via the mirror and re-tags to canonical when Docker Hub is down (issue #75)', () => {
-    const result = runCase({ canonicalOk: false, mirrorOk: true });
+      expect(result.status).toBe(0);
+      expect(result.pulled).toContain(
+        'mirror.gcr.io/moby/buildkit:buildx-stable-1'
+      );
+      expect(result.tagged).toContain(
+        'tag mirror.gcr.io/moby/buildkit:buildx-stable-1 moby/buildkit:buildx-stable-1'
+      );
+    }
+  );
 
-    expect(result.status).toBe(0);
-    expect(result.pulled).toContain(
-      'mirror.gcr.io/moby/buildkit:buildx-stable-1'
-    );
-    expect(result.tagged).toContain(
-      'tag mirror.gcr.io/moby/buildkit:buildx-stable-1 moby/buildkit:buildx-stable-1'
-    );
-  });
+  itUnless(sandboxed, shell)(
+    'falls through non-fatally when both the registry and the mirror are down',
+    () => {
+      const result = runCase({ canonicalOk: false, mirrorOk: false });
 
-  it('falls through non-fatally when both the registry and the mirror are down', () => {
-    const result = runCase({ canonicalOk: false, mirrorOk: false });
-
-    // Non-fatal by design: the step still exits 0 so the buildx boot can try
-    // its own pull, preserving the previous worst-case behaviour.
-    expect(result.status).toBe(0);
-    expect(result.calls).toContain('mirror.gcr.io');
-    expect(result.output).toContain('could not pre-pull');
-  });
+      // Non-fatal by design: the step still exits 0 so the buildx boot can try
+      // its own pull, preserving the previous worst-case behaviour.
+      expect(result.status).toBe(0);
+      expect(result.calls).toContain('mirror.gcr.io');
+      expect(result.output).toContain('could not pre-pull');
+    }
+  );
 });
 
 describe('setup-buildx-resilient action.yml', () => {

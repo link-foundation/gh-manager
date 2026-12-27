@@ -81,6 +81,8 @@ describe('job-list infrastructure recovery', () => {
       false
     );
   });
+});
+describe('Attempt discovery', () => {
   it('uses the same fallback for attempt-scoped discovery', async () => {
     const api = jobRecoveryApi({
       jobs: [recoveryJob(2, 'Publish'), recoveryJob(4, 'Other', 2)],

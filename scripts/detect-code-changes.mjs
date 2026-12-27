@@ -2,22 +2,29 @@
 
 // Detect code changes for CI/CD pipeline
 //
-// Detects what types of files changed in the latest commit and outputs
-// results for use in GitHub Actions workflow conditions.
+// Detects what types of files changed and outputs results for use in
+// GitHub Actions workflow conditions.
 //
-// For PRs: GitHub Actions checks out a synthetic merge commit, so we
-// compare HEAD^2^ to HEAD^2 (the PR head's per-commit diff).
-// For merge commits pushed to main: compares HEAD^1 to HEAD (the full
-// first-parent merge diff).
-// For non-merge pushes: compares HEAD^ to HEAD.
-// This lets PR synchronize runs skip slow checks when the latest PR head
-// commit is docs-only, while real merge pushes still evaluate the whole merge.
+// PRs compare the synthetic merge to its first parent, preserving cumulative
+// changes without relying on workflow history. Pushes use the full event
+// range and fall back to the tracked tree when the range is unavailable.
+//
+// The detector never skips incrementally from a previous run. A run's PR head
+// SHA does not name the synthetic merge it tested, and a base update can change
+// the integrated tree while a push only touches a placeholder, so every PR run
+// classifies the whole merge tree against its first parent, and a missing
+// range widens to the complete tracked tree.
+//
+// Git output is read as NUL-delimited raw records (mode, blob, status, path),
+// so unusual path names cannot be misparsed and a `.gitkeep` only counts as a
+// placeholder when every side of its change is a regular, non-executable file
+// that is empty or holds exactly the known PR-generator marker line.
 //
 // Paths are compared package-relative: in a multi-language repository
 // (package.json in js/) the js/ prefix is stripped first and files belonging
 // to other languages are ignored, so the lists below match in both layouts.
 //
-// Ignored for every change-gating output:
+// Ignored for code/changeset gating (syntax still checks examples/experiments):
 // - .changeset/ folder (changeset metadata)
 // - docs/case-studies/ folder (research documents)
 // - dev/log/ folder (development logs)
@@ -33,6 +40,8 @@
 
 import { execFileSync } from 'child_process';
 import { appendFileSync } from 'fs';
+import { resolve } from 'path';
+import { pathToFileURL } from 'url';
 
 import { getJsRoot, parseJsRootConfig } from './js-paths.mjs';
 
@@ -102,8 +111,120 @@ function execGit(args) {
   }
 }
 
-function splitChangedFiles(output) {
-  return output ? output.split('\n').filter(Boolean) : [];
+const ZERO_MODE = '000000';
+const REGULAR_FILE_MODE = '100644';
+const PLACEHOLDER_NAME = '.gitkeep';
+const MAX_PLACEHOLDER_BYTES = 1024;
+
+// The one line the PR generator writes into the placeholder it commits
+// (`# .gitkeep file auto-generated at <ISO time> for PR creation at branch
+// <branch> for issue <issue URL>`), with or without one trailing newline.
+const GENERATOR_MARKER =
+  /^# \.gitkeep file auto-generated at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z for PR creation at branch [A-Za-z0-9._/-]+ for issue https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+\n?$/;
+
+function execGitRaw(args) {
+  try {
+    return execFileSync('git', args, {
+      encoding: 'utf-8',
+      maxBuffer: 256 * 1024 * 1024,
+    });
+  } catch (error) {
+    console.error(`Error executing command: git ${args.join(' ')}`);
+    console.error(error.message);
+    throw error;
+  }
+}
+
+/**
+ * Parse `git diff --raw -z --no-renames --no-abbrev` output.
+ *
+ * Each record is `:<old mode> <new mode> <old blob> <new blob> <status>`,
+ * NUL, path, NUL. Rename and copy detection is disabled, so every record
+ * carries exactly one path.
+ *
+ * @param {string} output
+ * @returns {{path: string, status: string, sides: {mode: string, blob: string}[]}[]}
+ */
+export function parseRawDiff(output) {
+  const fields = output.split('\0');
+  const records = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const header = fields[index];
+    const filePath = fields[index + 1];
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])\d*$/.exec(
+      header
+    );
+    if (!match || !filePath) {
+      throw new Error(`Unexpected raw diff record: ${JSON.stringify(header)}`);
+    }
+    const [, oldMode, newMode, oldBlob, newBlob, status] = match;
+    records.push({
+      path: filePath,
+      status,
+      sides: [
+        { mode: oldMode, blob: oldBlob },
+        { mode: newMode, blob: newBlob },
+      ].filter((side) => side.mode !== ZERO_MODE),
+    });
+  }
+  return records;
+}
+
+/**
+ * Parse `git ls-tree -r -z --full-tree` output into records whose single
+ * side is the tracked entry, so the fallback classifies exactly like a diff
+ * that adds every file.
+ *
+ * @param {string} output
+ */
+export function parseLsTree(output) {
+  return output
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => {
+      const match = /^(\d{6}) \w+ ([0-9a-f]+)\t(.+)$/s.exec(entry);
+      if (!match) {
+        throw new Error(`Unexpected ls-tree record: ${JSON.stringify(entry)}`);
+      }
+      const [, mode, blob, filePath] = match;
+      return { path: filePath, status: 'A', sides: [{ mode, blob }] };
+    });
+}
+
+/**
+ * Whether one side of a change is a placeholder: a regular non-executable
+ * file that is empty or holds exactly the generator marker.
+ *
+ * @param {{mode: string, blob: string}} side
+ * @param {(blob: string) => string} readBlob
+ */
+export function isPlaceholderSide(side, readBlob) {
+  if (side.mode !== REGULAR_FILE_MODE) {
+    return false;
+  }
+  const content = readBlob(side.blob);
+  return content !== null && (content === '' || GENERATOR_MARKER.test(content));
+}
+
+/**
+ * A `.gitkeep` change is a placeholder change only when every existing side
+ * (old and new) qualifies; anything else is classified as code.
+ */
+export function isPlaceholderRecord(record, readBlob) {
+  const base = record.path.split('/').at(-1);
+  return (
+    base === PLACEHOLDER_NAME &&
+    record.sides.length > 0 &&
+    record.sides.every((side) => isPlaceholderSide(side, readBlob))
+  );
+}
+
+function readBlobFromGit(blob) {
+  const size = Number(execGit(['cat-file', '-s', blob]));
+  if (!Number.isInteger(size) || size > MAX_PLACEHOLDER_BYTES) {
+    return null;
+  }
+  return size === 0 ? '' : execGitRaw(['cat-file', 'blob', blob]);
 }
 
 function setOutput(name, value) {
@@ -114,83 +235,93 @@ function setOutput(name, value) {
   console.log(`${name}=${value}`);
 }
 
-function isMergeCommit() {
-  const parentCount = execGit(['cat-file', '-p', 'HEAD'])
-    .split('\n')
-    .filter((line) => line.startsWith('parent ')).length;
-  return parentCount > 1;
-}
+function getChangedRecords() {
+  const event = process.env.GITHUB_EVENT_NAME;
+  const before = process.env.GITHUB_BEFORE_SHA;
+  const after = process.env.GITHUB_AFTER_SHA;
+  const isSha = (ref) => /^(?!0+$)[a-f0-9]{40}$/i.test(ref ?? '');
+  let range;
+  if (event === 'pull_request') {
+    // The second parent identifies the synthetic merge. With incomplete
+    // history, a single commit cannot establish the complete PR diff.
+    if (
+      execGit(['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length >
+      2
+    ) {
+      range = ['HEAD^1', 'HEAD'];
+    }
+  } else if (event === 'push') {
+    if (isSha(before) && isSha(after)) {
+      range = [before, after];
+    }
+  } else {
+    range = ['HEAD^1', 'HEAD'];
+  }
 
-function isPullRequestEvent() {
-  return process.env.GITHUB_EVENT_NAME === 'pull_request';
-}
-
-function getChangedFiles() {
-  const mergeCommit = isMergeCommit();
-
-  // GitHub Actions checks out a synthetic merge commit for pull_request
-  // events: HEAD is the merge commit, HEAD^ is the base branch, HEAD^2
-  // is the actual PR head. For the PR head's per-commit diff,
-  // compare HEAD^2^ with HEAD^2.
-  // For push events, merge commits need the first-parent diff so the full
-  // branch merge is evaluated, not only the PR head's final commit.
-  if (mergeCommit && isPullRequestEvent()) {
-    console.log('Merge commit detected (pull_request event)');
-    console.log('Comparing HEAD^2^ to HEAD^2 (per-commit diff of PR head)');
+  if (range) {
     try {
-      return splitChangedFiles(
-        execGit(['diff', '--name-only', 'HEAD^2^', 'HEAD^2'])
+      console.log(`Comparing ${range[0]} to ${range[1]}`);
+      return parseRawDiff(
+        execGitRaw([
+          'diff',
+          '--raw',
+          '-z',
+          '--no-renames',
+          '--no-abbrev',
+          '--no-ext-diff',
+          '--no-textconv',
+          ...range,
+          '--',
+        ])
       );
     } catch {
-      console.log(
-        'HEAD^2^ not available (first commit in PR), listing files in HEAD^2'
-      );
-      return splitChangedFiles(
-        execGit(['diff', '--name-only', 'HEAD^', 'HEAD^2'])
-      );
+      console.log('The comparison range is unavailable.');
     }
   }
-
-  if (mergeCommit) {
-    console.log('Merge commit detected (push event)');
-    console.log('Comparing HEAD^1 to HEAD (first-parent merge diff)');
-    return splitChangedFiles(
-      execGit(['diff', '--name-only', 'HEAD^1', 'HEAD'])
-    );
-  }
-
-  console.log('Comparing HEAD^ to HEAD');
-  try {
-    return splitChangedFiles(execGit(['diff', '--name-only', 'HEAD^', 'HEAD']));
-  } catch {
-    console.log('HEAD^ not available, listing all files in HEAD');
-    return splitChangedFiles(execGit(['ls-tree', '--name-only', '-r', 'HEAD']));
-  }
+  console.log('Checking all tracked files in HEAD.');
+  return parseLsTree(
+    execGitRaw(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'])
+  );
 }
 
+/**
+ * Everything else counts as code, so a file type nobody listed (a shell
+ * script, a type declaration, the Dockerfile) still runs the checks.
+ *
+ * @param {string} filePath package-relative path
+ * @returns {boolean}
+ */
 function isExcludedFromCodeChanges(filePath) {
-  if (filePath.endsWith('.md')) {
-    return true;
-  }
-
-  return filePath.startsWith('docs/');
+  return filePath.endsWith('.md') || filePath.startsWith('docs/');
 }
 
 function detectChanges() {
   console.log('Detecting file changes for CI/CD...\n');
 
-  const changedFiles = getChangedFiles();
+  const records = getChangedRecords();
+  const placeholderPaths = new Set(
+    records
+      .filter((record) => isPlaceholderRecord(record, readBlobFromGit))
+      .map((record) => record.path)
+  );
+  const changedFiles = [...new Set(records.map((record) => record.path))];
 
   console.log('Changed files:');
   if (changedFiles.length === 0) {
     console.log('  (none)');
   } else {
-    changedFiles.forEach((file) => console.log(`  ${file}`));
+    changedFiles.forEach((file) =>
+      console.log(
+        `  ${JSON.stringify(file).slice(1, -1)}${
+          placeholderPaths.has(file) ? ' (placeholder)' : ''
+        }`
+      )
+    );
   }
   console.log('');
 
   const packageChangedFiles = toPackagePaths(
-    changedFiles,
+    changedFiles.filter((file) => !placeholderPaths.has(file)),
     getPackagePathPrefix()
   );
 
@@ -198,8 +329,10 @@ function detectChanges() {
     (file) => !ignoredPathPrefixes.some((prefix) => file.startsWith(prefix))
   );
 
-  const jsChanged = relevantChangedFiles.some((file) =>
-    /\.(mjs|cjs|js)$/.test(file)
+  const jsChanged = packageChangedFiles.some(
+    (file) =>
+      !/^(?:docs\/case-studies|dev\/log)\//.test(file) &&
+      /\.(mjs|cjs|js)$/.test(file)
   );
   setOutput('js-changed', jsChanged ? 'true' : 'false');
 
@@ -218,15 +351,16 @@ function detectChanges() {
   }
   console.log('');
 
-  const codeFileExtensionPattern = /\.(mjs|cjs|js|json|yml|yaml)$/;
-  const anyCodeChanged = codeChangedFiles.some(
-    (file) =>
-      codeFileExtensionPattern.test(file) || file.startsWith(workflowPathPrefix)
-  );
+  const anyCodeChanged = codeChangedFiles.length > 0;
   setOutput('any-code-changed', anyCodeChanged ? 'true' : 'false');
 
   console.log('\nChange detection completed.');
 }
 
-// Run the detection
-detectChanges();
+// Run the detection only as a CLI, so the parsers stay importable in tests.
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  detectChanges();
+}

@@ -1,0 +1,4 @@
+name: Shipped code and pipeline scripts
+paths-ignore:
+  - docs/case-studies/**/data
+  - docs/case-studies/issue-3/original-format-release-notes.mjs

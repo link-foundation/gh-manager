@@ -121,7 +121,12 @@ export default [
   {
     // GitHub spells its REST API version as a date, so the header value these
     // files send reads as a changelog entry while naming a protocol version.
-    files: ['src/github/**/*.js', 'tests/github-api.test.js'],
+    files: [
+      'src/github/**/*.js',
+      'tests/github-api.test.js',
+      'scripts/github-api.mjs',
+      'scripts/github-release-state.mjs',
+    ],
     rules: {
       'local/no-changelog-comments': ['warn', { allowDatesInStrings: true }],
     },
@@ -140,6 +145,8 @@ export default [
   {
     ignores: [
       'ci-logs/**',
+      'dev/log/**',
+      'reports/**',
       'node_modules/**',
       '**/node_modules/**',
       'coverage/**',

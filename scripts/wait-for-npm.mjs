@@ -12,12 +12,15 @@ import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildPackageMetadataUrl } from './npm-registry.mjs';
+import {
+  assertVersionDocument,
+  buildPackageVersionUrl,
+} from './npm-registry.mjs';
 import { formatNpmPackageVersion, readPackageInfo } from './package-info.mjs';
 
-const DEFAULT_MAX_ATTEMPTS = 30;
-const NPM_REGISTRY_USER_AGENT =
-  'js-ai-driven-development-pipeline-template wait-for-npm';
+// The first check is immediate; 153 ten-second sleeps span 25.5 minutes.
+const DEFAULT_MAX_ATTEMPTS = 154;
+const NPM_REGISTRY_USER_AGENT = 'gh-manager wait-for-npm';
 const DEFAULT_SLEEP_SECONDS = 10;
 const USAGE =
   'Usage: node scripts/wait-for-npm.mjs --release-version <version> [--package-name <name>] [--max-attempts <count>] [--sleep-seconds <count>] [--js-root <path>]';
@@ -88,9 +91,7 @@ export function parseArgs(argv, env = process.env) {
  * @param {string} [registryUrl]
  * @returns {string}
  */
-export function buildPackageVersionUrl(packageName, version, registryUrl) {
-  return `${buildPackageMetadataUrl(packageName, registryUrl)}/${encodeURIComponent(version)}`;
-}
+export { buildPackageVersionUrl };
 
 /**
  * Normalize a check result so callers always see the same shape.
@@ -158,15 +159,17 @@ export async function checkNpmVersion(
 ) {
   let url;
   try {
-    url = buildPackageVersionUrl(packageName, version, registryUrl);
+    url = `${buildPackageVersionUrl(packageName, version, registryUrl)}?cache-bust=${Date.now()}`;
   } catch (error) {
     return { available: false, status: 'unknown', error: error.message };
   }
 
   try {
     const response = await fetchFn(url, {
+      signal: AbortSignal.timeout(15000),
       headers: {
         accept: 'application/json',
+        'cache-control': 'no-cache',
         // Some registries reject requests without a User-Agent with 403.
         'user-agent': NPM_REGISTRY_USER_AGENT,
       },
@@ -192,8 +195,9 @@ export async function checkNpmVersion(
     }
 
     const metadata = await response.json();
+    assertVersionDocument(metadata, packageName, version);
     return {
-      available: metadata?.version === version,
+      available: true,
       status: 'ok',
       httpStatus: response.status,
       url,

@@ -274,18 +274,7 @@ export function createSecurityGateway({
         (metadata.body?.private === false ? 'public' : 'unknown');
       const statuses = [];
       for (const feature of SECURITY_FEATURES) {
-        let status;
-        try {
-          status = await readers.readFeature(feature);
-        } catch (error) {
-          status = {
-            id: feature.id,
-            label: feature.label,
-            state: 'unknown',
-            source: 'none',
-            reason: error.message,
-          };
-        }
+        const status = await readFeatureStatus(readers, feature);
         const defaultState = securityDefault(feature, visibility);
         statuses.push({
           ...status,
@@ -396,4 +385,20 @@ export function createSecurityGateway({
       };
     },
   };
+}
+
+async function readFeatureStatus(readers, feature) {
+  let status;
+  try {
+    status = await readers.readFeature(feature);
+  } catch (error) {
+    status = {
+      id: feature.id,
+      label: feature.label,
+      state: 'unknown',
+      source: 'none',
+      reason: error.message,
+    };
+  }
+  return status;
 }

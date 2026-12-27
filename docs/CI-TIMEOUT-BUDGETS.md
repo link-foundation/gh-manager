@@ -5,11 +5,14 @@
 ## Why a backstop is not enough
 
 GitHub reports a job killed by `timeout-minutes` as **cancelled**, not
-**failed**. `scripts/check-pipeline-status.sh` turns a cancellation into an
-error on the default branch, but on a pull request a cancellation is usually a
-superseded run, so it can only warn. A genuine suite timeout on a pull request
-therefore produced no failure at all, and on `main` the error could not say
-which deadline was blown, because no step owned a deadline.
+**failed**. `scripts/check-pipeline-status.sh` turns an unexplained cancellation
+into an error. It excuses a cancellation only when the tested commit is no
+longer the branch head _and_ that specific job has a literal
+`cancel-in-progress: true`; `false`, inherited defaults, expressions, and
+unreadable workflow configuration all fail closed. Before this per-job check,
+a moved pull request branch could make a genuine suite timeout look like a
+harmless superseded run. Even on `main`, the resulting error could not say which
+deadline was blown, because no step owned a deadline.
 
 Reproduction:
 
@@ -41,10 +44,6 @@ dependent release workflow reported `skipped`.
 take 29 seconds pass every per-test check and still blow a 10-minute job cap.
 Keep them — a hung test is worth catching early — but do not treat them as a
 suite deadline.
-
-The use-m integration overrides the default for this test alone. Its five-second
-HEAD probe, 51-second loader retry budget and 44 seconds for package loading fit
-a 100-second deadline. Offline and unsupported platform runs report a skip.
 
 ## The rule
 
@@ -81,25 +80,39 @@ job's backstop fires.
   on.
 - On expiry emits
   `::error title=<label> exceeded its execution budget::…`, sends `SIGTERM` to
-  the group, waits a grace period, then sends `SIGKILL`.
+  the group, waits a grace period, then sends `SIGKILL`. On GitHub-hosted
+  runners it can use passwordless `sudo` to reach privileged descendants and
+  reports any process it still could not terminate.
+- Captures and relays stdout and stderr separately, so a surviving descendant
+  cannot inherit the CI step's pipe and hold the step open. The wrapper
+  closes an unterminated line before printing an annotation or status.
+- Keeps wrapper-owned state under `RUNNER_TEMP`, independently of a wrapped
+  command that clears its own `TMPDIR`.
 - Exits **124** on termination, matching `timeout(1)`. Otherwise it passes the
   command's own exit code through unchanged.
 
 Overrides: `BUDGET_WARN_PERCENT` (default 70), `BUDGET_GRACE_SECONDS`
-(default 10), `BUDGET_POLL_SECONDS` (default 1).
+(default 10), `BUDGET_KILL_SECONDS` (default 5), `BUDGET_POLL_SECONDS`
+(default 1), `BUDGET_SUDO_KILL` (default 1), `BUDGET_CAPTURE_OUTPUT`
+(default 1), `BUDGET_STATE_PARENT` (defaults to `RUNNER_TEMP`, then `TMPDIR`),
+and `BUDGET_VERBOSE` (default 0).
 
 On Windows runners Git Bash may not support process groups; the wrapper falls
 back to signalling the direct child.
 
 ## The invariant
 
-`tests/ci-timeouts.test.js` asserts, for every job that declares budgets, that
+`tests/ci-timeouts.test.js` reads every workflow and local action manifest.
+Run steps that install from the network must use the wrapper, including those
+inside composite actions. A quoted wrapper path is valid, which lets steps
+resolve it from a different working directory.
 
-- each individual budget is at most **70%** (`MAX_BUDGET_SHARE_PERCENT`) of the
-  job's `timeout-minutes`, and
-- the budgets in a job sum to at most 70% of that cap, leaving headroom for the
-  unbudgeted setup — checkout, `npm ci`, the Bun install — that runs on the same
-  job clock.
+Each job's declared budgets must total at most **70%**
+(`MAX_BUDGET_SHARE_PERCENT`) of its `timeout-minutes`. Each call to a local
+composite action charges its nested budgets to the caller. Explicitly
+different values of the same matrix axis are mutually exclusive. Other
+conditions are counted together when they may overlap. This leaves headroom
+for checkout, action setup, and other steps on the same job clock.
 
 This invariant is what finds the _next_ occurrence rather than the one that
 already failed. In the reference incident the same sweep immediately surfaced a
@@ -108,14 +121,21 @@ neither of which was involved in the original failure.
 
 ## Current budgets
 
-| Job                    | Backstop | Step budgets                                    |
-| ---------------------- | -------- | ----------------------------------------------- |
-| `test`                 | 15 min   | Node.js 300s, Bun 200s, Deno 100s               |
-| `docker-build`         | 30 min   | image build 20 min                              |
-| `docker-publish-build` | 30 min   | image build and push 20 min                     |
-| `release`              | 30 min   | install 240s, npm publish 420s, smoke test 300s |
+| Release workflow job         | Backstop    | Step budgets                                                                                                                 |
+| ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `test`                       | 15 min      | Shared project install 110s and artifact SDK install 100s. Node.js 300s, Bun 300s, or Deno preparation 120s plus suite 160s. |
+| `docker-build`               | 30 min      | Image build 20 min.                                                                                                          |
+| `docker-publish-config`      | 45 min      | npm availability wait 1800s.                                                                                                 |
+| `docker-publish-build`       | 30 min      | Image build and push 20 min, artifact SDK install 60s.                                                                       |
+| `release`, `instant-release` | 65 min each | Install 240s, npm setup 80s, npm publish 1800s, smoke test 600s.                                                             |
 
 ## Reference
 
 `link-assistant/formal-ai` PR #1018 (`scripts/run-with-budget-warning.sh`, the
 `MAX_BUDGET_SHARE_PERCENT` invariant, and the incident reconstruction).
+
+Publishing and Docker's availability wait allow 1800 seconds for the default
+1530-second polling window, leaving 270 seconds for requests and other work.
+The regression derives the polling duration from the scripts and compares it
+with every workflow call site's step budget. The release backstops also leave
+the existing 30% headroom for setup and sequential install/publish/smoke budgets.
