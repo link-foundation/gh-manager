@@ -587,6 +587,13 @@ function getManualReleaseContext({
   });
 
   context.cancelled = cancelled;
+  for (const name of [
+    'test-compilation',
+    'check-file-line-limits',
+    'validate-docs',
+  ]) {
+    context.needs[name].result = 'success';
+  }
   context.needs.lint.result = lintResult;
   context.needs.test = { result: testResult };
   return context;
@@ -644,11 +651,25 @@ describe('manual release quality gates', () => {
       const block = getJobBlock(workflow, job);
       expect(block).toContain('        npm-audit,');
       const condition = getMultilineIfExpression(block);
-      for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
-        context.needs['npm-audit'].result = result;
-        expect(evaluateWorkflowIf(condition, context)).toBe(
-          result === 'success'
-        );
+      for (const check of [
+        'test-compilation',
+        'check-file-line-limits',
+        'validate-docs',
+        'npm-audit',
+      ]) {
+        for (const result of [
+          'success',
+          'failure',
+          'skipped',
+          'cancelled',
+          'abandoned',
+        ]) {
+          context.needs[check].result = result;
+          expect(evaluateWorkflowIf(condition, context)).toBe(
+            result === 'success'
+          );
+        }
+        context.needs[check].result = 'success';
       }
     }
   });

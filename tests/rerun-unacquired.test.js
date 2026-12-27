@@ -287,6 +287,22 @@ describe('rerun of runs that never got a runner', () => {
     expect(calls).not.toContain(RERUN);
   });
 
+  it('does not post with incomplete current or latest run evidence', async () => {
+    for (const override of [
+      { current: { status: 'completed' } },
+      { current: { status: 'completed', run_attempt: 0 } },
+      { latest: [] },
+      { latest: [{}] },
+      { latest: [{ id: 99 }] },
+    ]) {
+      const { result, calls } = await decide(
+        runRoutes({ jobs: [notAcquired], ...override })
+      );
+      expect(result.action).toBe('skip');
+      expect(calls).not.toContain(RERUN);
+    }
+  });
+
   it('does not rerun a run a newer run of the branch supersedes', async () => {
     const { result, calls } = await decide(
       runRoutes({ jobs: [notAcquired], latest: [{ id: 101 }] })

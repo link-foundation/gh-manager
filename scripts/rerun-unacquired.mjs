@@ -179,11 +179,14 @@ async function reasonToSkip(request, repository, run, maxAttempts) {
     'GET',
     `/repos/${repository}/actions/runs/${run.id}`
   );
-  if (current.status !== 'completed' || current.run_attempt > run.run_attempt) {
+  if (
+    current.status !== 'completed' ||
+    current.run_attempt !== run.run_attempt
+  ) {
     return `the run was already rerun (attempt ${current.run_attempt}, ${current.status})`;
   }
-  if (!run.head_branch || !run.workflow_id) {
-    return '';
+  if (!run.head_branch || !run.workflow_id || !run.event) {
+    return 'missing workflow, event or branch for the latest-run check';
   }
   const query = new URLSearchParams({
     branch: run.head_branch,
@@ -194,10 +197,10 @@ async function reasonToSkip(request, repository, run, maxAttempts) {
     'GET',
     `/repos/${repository}/actions/workflows/${run.workflow_id}/runs?${query}`
   );
-  if (latest[0] && latest[0].id > run.id) {
+  if (latest?.[0]?.id > run.id) {
     return `newer run ${latest[0].id} of ${run.head_branch} supersedes it`;
   }
-  return '';
+  return latest?.[0]?.id === run.id ? '' : 'could not verify the latest run';
 }
 
 /**

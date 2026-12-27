@@ -717,6 +717,9 @@ jobs:
       ]
     if: |
       !cancelled() &&
+      needs.test-compilation.result == 'success' &&
+      needs.check-file-line-limits.result == 'success' &&
+      needs.validate-docs.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
       github.event.inputs.release_mode == 'instant' &&
       github.ref == 'refs/heads/main' &&
@@ -1149,7 +1152,7 @@ jobs:
                 github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true' && 'detect-changes version-check changeset-check check-file-line-limits lint test docker-build' ||
                 github.event_name == 'pull_request' && 'detect-changes version-check' ||
                 inputs.release_mode == 'checks' && 'test-compilation check-file-line-limits lint test validate-docs npm-audit' ||
-                inputs.release_mode == 'instant' && 'lint test npm-audit release-preflight instant-release' || 'lint changeset-pr' }}
+                inputs.release_mode == 'instant' && 'test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight instant-release' || 'lint changeset-pr' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.docs-changed == 'true' && 'validate-docs check-file-line-limits lint' || '' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.js-changed == 'true' && 'test-compilation' || '' }}
             ${{ needs.docker-publish-config.outputs.enabled == 'true' && 'docker-publish-build docker-publish' || '' }}
