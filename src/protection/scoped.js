@@ -207,6 +207,7 @@ export function desiredChecks(policy) {
  */
 export function effectiveChecks(effectiveRules, classic) {
   const checks = effectiveRules
+    .filter(activeRule)
     .filter((rule) => rule.type === 'required_status_checks')
     .flatMap((rule) =>
       checkList(rule).map((check) => ({
@@ -382,10 +383,14 @@ export function strengthenRule(current, wanted, allowed = () => true) {
   return { rule: { ...current, parameters }, changes, conflicts };
 }
 
+export function activeRule(rule) {
+  return rule.enforcement === undefined || rule.enforcement === 'active';
+}
+
 /** Whether any effective rule already satisfies a wanted rule. */
 export function ruleSatisfied(effectiveRules, wanted) {
   return effectiveRules.some((rule) => {
-    if (rule.type !== wanted.type) {
+    if (!activeRule(rule) || rule.type !== wanted.type) {
       return false;
     }
     const { changes, conflicts } = strengthenRule(rule, wanted);

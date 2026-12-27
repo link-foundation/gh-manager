@@ -13,11 +13,24 @@ export function protectionApi(options = {}) {
     json: async () => JSON.parse(JSON.stringify(body)),
   });
 
-  function branchResponse(path, method, body) {
+  function branchResponse(path, method, body, page) {
     if (path.endsWith('/branches')) {
       return reply(
-        options.empty ? [] : [{ name: 'main' }, { name: 'feature/work' }]
+        options.empty
+          ? []
+          : (options.branches?.slice((page - 1) * 100, page * 100) ?? [
+              { name: 'main' },
+              { name: 'feature/work' },
+            ])
       );
+    }
+    const branch = repositories.find(
+      (item) =>
+        path ===
+        `/repos/${item.full_name}/branches/${encodeURIComponent(item.default_branch)}`
+    );
+    if (branch && !options.empty) {
+      return reply({ name: branch.default_branch });
     }
     if (path.includes('/rules/branches/')) {
       const repoBase = `${path.split('/rules/branches/')[0]}/rulesets`;
@@ -116,7 +129,12 @@ export function protectionApi(options = {}) {
         return reply(found);
       }
       return (
-        branchResponse(path, method, body) ??
+        branchResponse(
+          path,
+          method,
+          body,
+          Number(parsed.searchParams.get('page') ?? 1)
+        ) ??
         rulesetResponse(
           path,
           method,

@@ -243,7 +243,7 @@ async function protect(context) {
       const show =
         entry.action === 'failed' ? context.log.error : context.log.info;
       show(
-        `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
+        `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
       );
     }
   }

@@ -650,7 +650,8 @@ class RulesetDrift {
       `the saved ruleset ${id}`
     );
     const branchPath = `${repoPath(plan.repo)}/rules/branches/${encodeURIComponent(plan.branch)}`;
-    const expected = desiredChecks(scopedPolicy(document));
+    const policy = scopedPolicy(document);
+    const expected = desiredChecks(policy);
     const pending = new Set(plan.projected?.unsatisfied ?? []);
     const effective = await this.verify(
       () => this.api.pages(branchPath),
@@ -659,8 +660,15 @@ class RulesetDrift {
           expected,
           effectiveChecks(rules, plan.classic)
         );
-        return [...now.missing, ...now.wrongIntegration].every((check) =>
-          pending.has(check.context)
+        return (
+          unsatisfiedRules(policy, rules).every((rule) =>
+            plan.findings.some(
+              (item) => item.rule === rule.type && !item.fixable
+            )
+          ) &&
+          [...now.missing, ...now.wrongIntegration].every((check) =>
+            pending.has(check.context)
+          )
         );
       },
       `effective required checks on ${plan.repository}/${plan.branch}`
