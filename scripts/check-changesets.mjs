@@ -18,6 +18,7 @@
 
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { getChangesetDir, getJsRoot, parseJsRootConfig } from './js-paths.mjs';
 import {
@@ -102,27 +103,25 @@ function countChangesetFiles(changesetDir, packageName) {
   return changesetFiles.length;
 }
 
-/**
- * Main function to check for changesets
- */
-function checkChangesets() {
-  console.log('Checking for pending changeset files...\n');
-
-  const jsRootConfig = parseJsRootConfig();
-  const jsRoot = getJsRoot({ jsRoot: jsRootConfig, verbose: true });
+// Use the same package and frontmatter rules in release and preview jobs.
+export function countPendingChangesets({ verbose = false } = {}) {
+  const jsRoot = getJsRoot({ jsRoot: parseJsRootConfig(), verbose });
   const changesetDir = getChangesetDir({ jsRoot });
-  const { name: packageName } = readPackageInfo({ jsRoot });
+  const { name } = readPackageInfo({ jsRoot });
+  if (verbose || process.env.CI_SCRIPTS_DEBUG === '1') {
+    console.log(`Package: ${name}`);
+    console.log(`Changeset directory: ${changesetDir}`);
+  }
+  return countChangesetFiles(changesetDir, name);
+}
 
-  console.log(`Package: ${packageName}`);
-  console.log(`Changeset directory: ${changesetDir}`);
-
-  const changesetCount = countChangesetFiles(changesetDir, packageName);
-
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  console.log('Checking for pending changeset files...\n');
+  const changesetCount = countPendingChangesets({ verbose: true });
   console.log(`Found ${changesetCount} changeset file(s)`);
-
   setOutput('has_changesets', changesetCount > 0 ? 'true' : 'false');
   setOutput('changeset_count', String(changesetCount));
 }
-
-// Run the check
-checkChangesets();

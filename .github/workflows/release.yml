@@ -703,6 +703,18 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: node scripts/format-github-release.mjs --release-version "$PACKAGE_VERSION" --repository "$REPOSITORY" --commit-sha "$COMMIT_SHA"
 
+  # Resume previews only after the version commit and publication succeed.
+  preview-regen:
+    needs: [release]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      needs.release.outputs.published == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/preview-images.yml
+    secrets:
+      RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+
   # Manual Instant Release - triggered via workflow_dispatch with instant mode
   # This job is in release.yml because npm trusted publishing
   # only allows one workflow file to be registered as a trusted publisher
@@ -1132,6 +1144,7 @@ jobs:
       - release-preflight
       - npm-audit
       - release
+      - preview-regen
       - instant-release
       - docker-publish
       - changeset-pr
@@ -1163,6 +1176,7 @@ jobs:
                 inputs.release_mode == 'instant' && 'test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight instant-release' || 'lint changeset-pr' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.docs-changed == 'true' && 'validate-docs check-file-line-limits lint' || '' }}
             ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.js-changed == 'true' && 'test-compilation' || '' }}
+            ${{ needs.release.outputs.published == 'true' && 'preview-regen' || '' }}
             ${{ needs.docker-publish-config.outputs.enabled == 'true' && 'docker-publish-build docker-publish' || '' }}
           GH_TOKEN: ${{ github.token }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'test-anywhere';
@@ -82,6 +88,22 @@ describe('publication uses validated code', () => {
           /unvalidated release changes.*source.js/
         );
 
+        // A credential retry cannot reuse the old SHA after a preview lands.
+        const preview = 'docs/screenshots/example-app/example-app.png';
+        mkdirSync(join(cwd, 'docs/screenshots/example-app'), {
+          recursive: true,
+        });
+        writeFileSync(join(cwd, preview), 'preview');
+        git('add', preview);
+        git('commit', '-qm', 'preview during validation');
+        const previewSha = git('rev-parse', 'HEAD');
+        await assert.rejects(
+          assertValidatedRelease(options),
+          /unvalidated release changes.*example-app.png/
+        );
+        // A fresh dispatch validates the new head and only its metadata child.
+        options.parentSha = previewSha;
+        assert.equal(await assertValidatedRelease(options), previewSha);
         writeVersion('1.0.1');
         git('add', 'package.json', 'package-lock.json');
         git('commit', '-qm', 'metadata recovery');

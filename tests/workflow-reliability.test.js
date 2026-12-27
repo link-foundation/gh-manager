@@ -403,10 +403,10 @@ describe('workflow reliability policy', () => {
   });
 
   it('uploads preview regeneration artifacts when screenshot rendering fails', () => {
-    const exampleAppWorkflow = readWorkflow(
-      '.github/workflows/example-app.yml'
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
     );
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
 
     expect(previewRegenJob).toContain(
       'name: Upload screenshot failure artifacts'
@@ -426,10 +426,10 @@ describe('workflow reliability policy', () => {
   });
 
   it('uses the official Playwright image for preview regeneration with browser downloads disabled', () => {
-    const exampleAppWorkflow = readWorkflow(
-      '.github/workflows/example-app.yml'
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
     );
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
     const imageVersion = previewRegenJob.match(
       /image:\s*mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64} # v([0-9.]+)-noble/
     )?.[1];
@@ -444,6 +444,35 @@ describe('workflow reliability policy', () => {
   });
 });
 
+it('hands pending previews to the release job only after successful publication', () => {
+  const app = parse(readWorkflow('.github/workflows/example-app.yml')).jobs;
+  const release = parse(readWorkflow('.github/workflows/release.yml')).jobs;
+  const preview = app['preview-regen'];
+  const resume = release['preview-regen'];
+  const context = createTestJobContext({ eventName: 'push' });
+  context.needs['preview-tools'] = { outputs: { pending: 'true' } };
+  context.needs.release = { result: 'skipped', outputs: {} };
+  expect(
+    app['preview-tools'].steps.find((step) => step.id === 'changesets').run
+  ).toBe('node scripts/check-changesets.mjs');
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(false);
+  expect(resume.uses).toBe(preview.uses);
+  expect(resume.needs).toEqual(['release']);
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs.release.result = 'success';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs.release.outputs.published = 'true';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(true);
+  context.needs.release.result = 'failure';
+  expect(evaluateWorkflowIf(resume.if, context)).toBe(false);
+  context.needs['preview-tools'].outputs.pending = 'false';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(true);
+  context.github.event_name = 'pull_request';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(false);
+  context.github.event_name = 'workflow_dispatch';
+  expect(evaluateWorkflowIf(preview.if, context)).toBe(true);
+});
+
 describe('workflow artifact and writer reliability', () => {
   it('serializes main writers and retries generated pushes after rebasing', () => {
     const exampleAppWorkflow = readWorkflow(
@@ -452,7 +481,10 @@ describe('workflow artifact and writer reliability', () => {
     const releaseWorkflow = readWorkflow('.github/workflows/release.yml');
     const pushHelper = readWorkflow('scripts/push-main-with-rebase-retry.mjs');
     const versionAndCommit = readWorkflow('scripts/version-and-commit.mjs');
-    const previewRegenJob = getJobBlock(exampleAppWorkflow, 'preview-regen');
+    const previewRegenJob = getJobBlock(
+      readWorkflow('.github/workflows/preview-images.yml'),
+      'preview-regen'
+    );
     const releaseJob = getJobBlock(releaseWorkflow, 'release');
     const instantReleaseJob = getJobBlock(releaseWorkflow, 'instant-release');
     const dockerPublishJob = getJobBlock(releaseWorkflow, 'docker-publish');
@@ -468,6 +500,7 @@ describe('workflow artifact and writer reliability', () => {
     expect(previewRegenJob).toContain(
       'node scripts/push-main-with-rebase-retry.mjs'
     );
+    expect(previewRegenJob).toContain('--defer-for-changesets true');
     expect(previewRegenJob).not.toContain('git push origin HEAD:main');
     expect(versionAndCommit).toContain(
       'node scripts/push-main-with-rebase-retry.mjs'

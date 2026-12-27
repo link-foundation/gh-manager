@@ -332,3 +332,72 @@ describe('push-main-with-rebase-retry.mjs', () => {
     }
   );
 });
+
+itUnless(sandboxed, noPosixShell)(
+  'defers a racing preview even when the pending changeset arrives during rendering',
+  () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'preview-during-ci-'));
+    const output = path.join(root, 'github-output');
+    const remote = path.join(root, 'remote.git');
+    const preview = path.join(root, 'preview');
+    const main = path.join(root, 'main');
+    const push = () =>
+      runPushHelper(
+        preview,
+        [
+          'origin',
+          'main',
+          '--label',
+          'preview-images',
+          '--defer-for-changesets',
+          'true',
+        ],
+        { GITHUB_OUTPUT: output }
+      );
+    try {
+      runGit(root, ['init', '--bare', '--initial-branch=main', remote]);
+      runGit(root, ['clone', remote, main]);
+      configureGit(main);
+      createFile(main, 'package.json', '{"name":"fixture","version":"1.0.0"}');
+      commitAll(main, 'Initial commit');
+      runGit(main, ['push', 'origin', 'HEAD:main']);
+      runGit(root, ['clone', remote, preview]);
+      configureGit(preview);
+      createFile(
+        preview,
+        'docs/screenshots/example-app/example-app.png',
+        'preview'
+      );
+      commitAll(preview, 'Regenerate preview images');
+
+      createFile(
+        main,
+        '.changeset/pending.md',
+        "---\n'fixture': major\n---\n\nBreaking change\n"
+      );
+      commitAll(main, 'Start validation');
+      runGit(main, ['push', 'origin', 'HEAD:main']);
+      const validated = runGit(main, ['rev-parse', 'HEAD']).stdout;
+      // First attempt loses a race. A second starts with the changeset already present.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        writeFileSync(output, '');
+        const result = push();
+        expect(result.status).toBe(0);
+        expect(runGit(remote, ['rev-parse', 'main']).stdout).toBe(validated);
+        expect(readFileSync(output, 'utf8').trim()).toBe('landed=false');
+      }
+      runGit(main, ['rm', '.changeset/pending.md']);
+      commitAll(main, '2.0.0');
+      runGit(main, ['push', 'origin', 'HEAD:main']);
+      runGit(preview, ['pull', '--rebase', 'origin', 'main']);
+      writeFileSync(output, '');
+      expect(push().status).toBe(0);
+      expect(readFileSync(output, 'utf8').trim()).toBe('landed=true');
+      expect(runGit(remote, ['rev-parse', 'main^']).stdout).toBe(
+        runGit(main, ['rev-parse', 'HEAD']).stdout
+      );
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  }
+);

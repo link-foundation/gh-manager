@@ -21,6 +21,7 @@
  *
  * Options:
  *   --label <text>          Label for the fallback pull request (default: package version)
+ *   --defer-for-changesets true  Defer previews until changesets are released
  *   --merge-attempts <n>    Merge polls while GitHub computes mergeability
  *   --merge-delay-ms <ms>   Delay between merge polls
  *
@@ -28,7 +29,8 @@
  * - link-foundation/js-ai-driven-development-pipeline-template#143
  */
 
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { countPendingChangesets } from './check-changesets.mjs';
 
 import { landViaPullRequest } from './land-via-pull-request.mjs';
 import {
@@ -88,7 +90,8 @@ function defaultLabel() {
  * @param {number} [options.mergeDelayMs]
  * @param {Function} [options.sleepFn]
  * @param {Console} [options.logger]
- * @returns {Promise<{pushed: true, via: 'direct'|'rebase'|'pull-request'}>}
+ * @param {boolean} [options.deferForChangesets]
+ * @returns {Promise<{pushed: boolean, via: 'direct'|'rebase'|'pull-request'|'deferred'}>}
  */
 export async function pushWithRecovery({
   runner = runCommand,
@@ -100,6 +103,7 @@ export async function pushWithRecovery({
   sleepFn,
   logger = console,
   releaseParent,
+  deferForChangesets = false,
 }) {
   const pushArgs = ['push', remote, `HEAD:${branch}`];
   const sleep =
@@ -154,6 +158,20 @@ export async function pushWithRecovery({
     return { pushed: true, via };
   };
 
+  // A preview may have queued behind a newer push, or main may advance
+  // during rendering. Check each distinct tree before attempting to land it.
+  const shouldDefer = () => {
+    if (!releaseParent && deferForChangesets && countPendingChangesets() > 0) {
+      logger.log(
+        '::notice::Deferring preview images until pending changesets are released.'
+      );
+      return true;
+    }
+    return false;
+  };
+  if (shouldDefer()) {
+    return { pushed: false, via: 'deferred' };
+  }
   const first = await push();
   if (first.code === 0) {
     logger.log('Push succeeded.');
@@ -187,6 +205,9 @@ export async function pushWithRecovery({
     logger,
   });
 
+  if (shouldDefer()) {
+    return { pushed: false, via: 'deferred' };
+  }
   const second = await push();
   if (second.code === 0) {
     logger.log('Push succeeded after rebase retry.');
@@ -210,7 +231,9 @@ export async function pushWithRecovery({
  */
 export async function main(argv) {
   const { remote, branch, options } = parseArgs(argv);
-  await pushWithRecovery({
+  const deferForChangesets = options['defer-for-changesets'] === 'true';
+  const { pushed } = await pushWithRecovery({
+    deferForChangesets,
     remote,
     branch,
     releaseParent: options['release-parent'],
@@ -222,6 +245,9 @@ export async function main(argv) {
       ? Number(options['merge-delay-ms'])
       : undefined,
   });
+  if (deferForChangesets && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `landed=${pushed}\n`);
+  }
 }
 
 const isDirectRun =
