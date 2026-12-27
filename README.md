@@ -273,12 +273,14 @@ By default, only literal default or stale patterns that restrict pushes with
 empty allowances and no separate blocking policy are eligible. To review live
 non-default branches too, add **`--include-live-branches` to both commands**
 (library option `includeLiveBranches: true`). Inspect each candidate's branch,
-ID and protections lost. Removing a classic rule can allow force pushes and
+ID and protections lost. For a live non-default branch, `remaining` lists
+other effective ruleset restrictions and matching classic rules. Removing a classic rule can allow force pushes and
 deletion on that branch. The replacement protects only the current default.
 The command never deletes branches. Wildcards, mixed restrictions, tags and
 inherited policies stay in place. Review `retainedIds` and the ruleset backup
 for remaining restrictions. An unapproved classic default blocker stops an apply.
-A missing, new, transferred or newly archived repository requires fresh review. Archived repositories are skipped. Cleanup needs a default branch
+A missing, new, transferred or newly archived repository requires fresh review.
+Archived repositories are skipped. Cleanup needs a default branch
 and administrative access. It verifies the replacement before deletion,
 rechecks the inventory around each ID and reports any remaining blockers.
 The GitHub deletion mutation has no conditional version field. Avoid

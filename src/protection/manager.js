@@ -1,12 +1,12 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
+import { verifyHistory, blocksPush, verificationError } from './history.js';
 import {
   defaultRef,
-  verifyHistory,
-  blocksPush,
-  verificationError,
-} from './history.js';
-import { planCleanup, applyCleanup, recheckCleanup } from './migration.js';
+  planCleanup,
+  applyCleanup,
+  recheckCleanup,
+} from './migration.js';
 import { ownedBy, saveRuleset } from './mutations.js';
 import { ruleSatisfied } from './scoped.js';
 import { ProtectionApi } from './api.js';
@@ -200,6 +200,12 @@ class ProtectionManager {
         }
         try {
           entry.reviewedRef = await defaultRef(this.api, entry.repo);
+          if (
+            entry.reviewedRef &&
+            entry.reviewedRef.name !== entry.default_branch
+          ) {
+            throw verificationError('Default branch changed during review.');
+          }
           if (blocksPush(entry.reviewedRef?.branchProtectionRule)) {
             throw verificationError(
               'Classic protection may block ordinary pushes. Review --cleanup-classic.'

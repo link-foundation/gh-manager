@@ -50,6 +50,36 @@ function resolveTarget(context) {
       : {};
 }
 
+function showCleanup(show, entry) {
+  show(
+    `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
+  );
+  for (const candidate of entry.candidates) {
+    show(
+      `    ${candidate.branch} (${candidate.live ? 'live' : 'stale'}) ${candidate.id} would lose ${candidate.loss.join(', ')}.`
+    );
+    if (candidate.remaining) {
+      show(
+        `      Remaining restrictions: ${candidate.remaining.join(', ') || 'none found'}.`
+      );
+    }
+  }
+  const retained = entry.backup.classic.filter((rule) =>
+    entry.retainedIds.includes(rule.id)
+  );
+  show(
+    `    Retained classic rules: ${retained.map((rule) => `${rule.pattern} (${rule.id})`).join(', ') || 'none'}.`
+  );
+  show(
+    `    Other rulesets: ${
+      entry.backup.rulesets
+        .filter((rule) => rule.id !== entry.id)
+        .map((rule) => `${rule.name} (#${rule.id})`)
+        .join(', ') || 'none'
+    }.`
+  );
+}
+
 function showPlan(context, plan) {
   const show = context.flags.json ? context.log.debug : context.log.info;
   if (plan.warning) {
@@ -81,31 +111,8 @@ function showPlan(context, plan) {
         `    diff: ${JSON.stringify({ before: entry.before, after: entry.after }, null, 2)}`
       );
     }
-    if (entry.backup) {
-      show(
-        `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
-      );
-    }
-    for (const candidate of entry.candidates ?? []) {
-      show(
-        `    ${candidate.branch} (${candidate.live ? 'live' : 'stale'}) ${candidate.id} would lose ${candidate.loss.join(', ')}.`
-      );
-    }
-    if (entry.backup) {
-      const retained = entry.backup.classic.filter((rule) =>
-        entry.retainedIds.includes(rule.id)
-      );
-      show(
-        `    Retained classic rules: ${retained.map((rule) => `${rule.pattern} (${rule.id})`).join(', ') || 'none'}.`
-      );
-      show(
-        `    Other rulesets: ${
-          entry.backup.rulesets
-            .filter((rule) => rule.id !== entry.id)
-            .map((rule) => `${rule.name} (#${rule.id})`)
-            .join(', ') || 'none'
-        }.`
-      );
+    if (entry.retainedIds) {
+      showCleanup(show, entry);
     }
     if (entry.branches) {
       show(`    ${entry.limitation}`);

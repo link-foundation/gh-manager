@@ -393,3 +393,90 @@ it('reconciles missing acknowledgements without retrying a write or echoing cred
     }
   }
 });
+
+it('lists remaining live restrictions separately from the ruleset being narrowed', async () => {
+  const { review, patterns } = migration({
+    rulesets: {
+      [path]: [
+        protectionRuleset(),
+        protectionRuleset({ id: 8, name: 'other' }),
+      ],
+    },
+  });
+  patterns[1].matchingRefs = match('master');
+  patterns[2] = classic('mast*', { matchingRefs: match('master') });
+  const { candidates } = first(await review([], live));
+  assert.deepEqual(
+    candidates.find((item) => item.branch === 'master').remaining,
+    [
+      'ruleset #8 deletion',
+      'ruleset #8 non_fast_forward',
+      'classic mast* (id-mast*)',
+    ]
+  );
+});
+
+it('checks paginated wildcards and exact precedence with and without cleanup', async () => {
+  for (const mode of [
+    'exact',
+    'wildcard',
+    'unrelated',
+    'wrong',
+    'omitted',
+    'partial',
+  ]) {
+    const name = mode === 'unrelated' ? 'release/b' : 'main';
+    const wildcard = classic(mode === 'unrelated' ? 'release/*' : '*', {
+      matchingRefs: { totalCount: 2, nodes: [{ name: 'release/a' }] },
+    });
+    const patterns = [wildcard];
+    if (['exact', 'wrong'].includes(mode)) {
+      patterns.push(classic('main'));
+    }
+    const { api, manager, writes } = migration({ patterns });
+    const send = api.rest.send;
+    api.rest.send = async (url, options) => {
+      if (options.body?.query?.includes('ClassicMatches')) {
+        const second = options.body.variables.cursor !== null;
+        const matchingRefs = {
+          totalCount: 2,
+          nodes: [
+            { name: second ? name : 'release/a', id: second ? 'b' : 'a' },
+          ],
+          pageInfo: { hasNextPage: !second, endCursor: 'second' },
+        };
+        return { ok: true, body: { data: { node: { matchingRefs } } } };
+      }
+      const result = await send(url, options);
+      if (url === '/graphql') {
+        if (['wildcard', 'wrong'].includes(mode)) {
+          result.body.data.repository.defaultBranchRef.branchProtectionRule =
+            wildcard;
+        }
+        if (mode === 'partial') {
+          result.body.errors = [{ message: 'Incomplete data' }];
+        }
+      }
+      return result;
+    };
+    for (const cleanupClassic of [true, false]) {
+      const entry = first(
+        await manager.protect(target, {
+          defaultBranch: true,
+          cleanupClassic,
+          dryRun: true,
+        })
+      );
+      const invalid = ['wrong', 'omitted', 'partial'].includes(mode);
+      assert.equal(
+        entry.action === 'failed',
+        invalid || (!cleanupClassic && mode !== 'unrelated'),
+        mode
+      );
+      if (invalid) {
+        assert.match(entry.reason, /Unknown|Incomplete/);
+      }
+    }
+    assert.equal(writes().length, 0);
+  }
+});

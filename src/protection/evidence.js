@@ -33,7 +33,7 @@ function matches(rule, name) {
     !Number.isSafeInteger(refs?.totalCount) ||
     refs.totalCount < 0 ||
     !Array.isArray(refs.nodes) ||
-    refs.nodes.length !== Math.min(1, refs.totalCount) ||
+    refs.nodes.length !== refs.totalCount ||
     refs.nodes.some((node) => typeof node?.name !== 'string' || !node.name)
   ) {
     unknown();
@@ -47,7 +47,7 @@ function matches(rule, name) {
   ) {
     unknown();
   }
-  return first === name;
+  return refs.nodes.some((node) => node.name === name);
 }
 
 // An exact name outranks wildcards. Among overlapping wildcards use GitHub's
@@ -57,10 +57,7 @@ export function checkEffective(ref, rules) {
   const matching = rules.filter((rule) => matches(rule, ref.name));
   const exact = matching.filter((rule) => rule.pattern === ref.name);
   if (effective === null) {
-    if (
-      matching.length ||
-      rules.some((rule) => rule.matchingRefs.totalCount > 1)
-    ) {
+    if (matching.length) {
       unknown();
     }
     return;
@@ -72,7 +69,7 @@ export function checkEffective(ref, rules) {
   if (
     !selected ||
     (exact.length && !exact.includes(selected)) ||
-    (!matching.includes(selected) && selected.matchingRefs.totalCount <= 1) ||
+    !matching.includes(selected) ||
     fields.some((key) => selected[key] !== effective[key])
   ) {
     unknown();

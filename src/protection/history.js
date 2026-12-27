@@ -23,35 +23,6 @@ export function verificationError(message) {
   return new CliError(message, EXIT_CODES.VERIFICATION_FAILED);
 }
 
-export async function defaultRef(api, repo) {
-  const data = await api.graphql(
-    `
-    query DefaultProtection($owner:String!, $name:String!) {
-      repository(owner:$owner, name:$name) {
-        id isArchived defaultBranchRef { name branchProtectionRule { ${classicFields} } }
-      }
-    }`,
-    repo
-  );
-  const ref = data.repository?.defaultBranchRef;
-  if (ref === null) {
-    return null;
-  }
-  if (
-    ref?.name &&
-    data.repository.isArchived !== true &&
-    (ref.branchProtectionRule === null ||
-      (ref.branchProtectionRule?.id &&
-        ref.branchProtectionRule.pattern &&
-        pushRestrictions.every(
-          (key) => typeof ref.branchProtectionRule[key] === 'boolean'
-        )))
-  ) {
-    return { ...ref, repositoryId: data.repository.id };
-  }
-  throw verificationError('Cannot read default branch and classic protection.');
-}
-
 // The branch rules API also evaluates hypothetical refs, even in a one-branch repository.
 export async function verifyHistory(manager, entry, replacement, ref) {
   const branch = ref?.name;
@@ -95,9 +66,12 @@ export async function verifyHistory(manager, entry, replacement, ref) {
   );
   const remainingRulesets = [];
   for (const rule of sample.filter(activeRule)) {
-    const known = (entry.backup?.rulesets ?? entry.rulesets ?? []).find(
-      (item) => item.id === rule.ruleset_id
-    );
+    const known = (
+      entry.backup?.rulesets ??
+      entry.rulesets ??
+      replacement.rulesets ??
+      []
+    ).find((item) => item.id === rule.ruleset_id);
     remainingRulesets.push({
       id: rule.ruleset_id,
       type: rule.type,

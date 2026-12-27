@@ -950,6 +950,7 @@ export interface ProtectionEntry {
     branch: string;
     live: boolean;
     loss: string[];
+    remaining?: string[];
   }>;
   default_branch?: string;
   capability?: 'organization-rulesets';
