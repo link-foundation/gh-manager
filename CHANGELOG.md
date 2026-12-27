@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+
+### Patch Changes
+
+- 289d412: Keep preview updates from interrupting pending releases and allow maintainers to revalidate and release existing changesets on current main.
+
 ## 2.0.0
 
 ### Major Changes
