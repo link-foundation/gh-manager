@@ -60,6 +60,7 @@ it('refuses changed live matches, permissions, IDs, and defaults after confirmat
       'edit',
       'access',
       'identity',
+      'metadata',
       'matching',
       'new',
       'ruleset',
@@ -107,6 +108,9 @@ it('refuses changed live matches, permissions, IDs, and defaults after confirmat
           }
           if (drift === 'identity') {
             options.repoId = 'another';
+          }
+          if (drift === 'metadata') {
+            api.repositories[0].id = 99;
           }
           if (drift === 'matching') {
             patterns[1].matchingRefs = { totalCount: 0, nodes: [] };
@@ -477,6 +481,29 @@ it('checks paginated wildcards and exact precedence with and without cleanup', a
         assert.match(entry.reason, /Unknown|Incomplete/);
       }
     }
+    assert.equal(writes().length, 0);
+  }
+});
+
+it('reports affected targets when replay loses repository or list access', async () => {
+  for (const selection of [target, org]) {
+    let lost = false;
+    const { manager, writes } = migration({
+      reject: ({ path }) =>
+        lost && ['/repos/acme/one', '/orgs/acme/repos'].includes(path)
+          ? { status: 404, message: 'Not Found' }
+          : null,
+    });
+    const savedPlan = await manager.protect(selection, {
+      ...cleanup,
+      dryRun: true,
+    });
+    first(savedPlan).approvedIds = ['id-main'];
+    lost = true;
+    const result = await manager.protect(selection, { ...cleanup, savedPlan });
+    assert.equal(first(result).repository, 'acme/one');
+    assert.equal(first(result).action, 'failed');
+    assert.equal(first(result).exitCode, 3);
     assert.equal(writes().length, 0);
   }
 });

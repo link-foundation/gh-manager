@@ -185,6 +185,9 @@ class ProtectionManager {
       globalThis.structuredClone(target),
       options
     );
+    if (plan.inventoryFailed) {
+      return plan;
+    }
     if (options.cleanupClassic && plan.organization?.action !== 'failed') {
       return planCleanup(
         this,
@@ -268,7 +271,30 @@ class ProtectionManager {
     const policy = globalThis.structuredClone(
       protectionPolicy(options, target)
     );
-    const inventory = await this.inventory(target);
+    let inventory;
+    try {
+      inventory = await this.inventory(target);
+    } catch (error) {
+      const saved = options.savedPlan;
+      if (
+        !options.cleanupClassic ||
+        !sameValue(saved?.target, target) ||
+        !saved?.repositories?.length
+      ) {
+        throw error;
+      }
+      // A failed list cannot establish that even one approved target is safe.
+      return {
+        target,
+        policy,
+        inventory: [],
+        repositories: saved.repositories.map(({ repository }) => ({
+          repository,
+          ...failure(error),
+        })),
+        inventoryFailed: true,
+      };
+    }
     if (inventory.length === 0 && !target.org && !options.savedPlan) {
       throw new CliError(
         'No owned repositories were found for this target.',
@@ -501,6 +527,15 @@ class ProtectionManager {
     const changed = replacement.action !== 'already protected';
     if (!plan.organization && changed) {
       await this.recheckEntry(entry);
+      const metadata = plan.inventory.find(
+        (item) => item.full_name === entry.repository
+      );
+      const [current] = await this.inventory({ repo: entry.repo });
+      if (!sameValue(metadata, current)) {
+        throw verificationError(
+          'Repository identity, archive status or default branch changed after review.'
+        );
+      }
       replacement.id = await this.writeRuleset(entry);
     }
     entry.changed = changed;
@@ -638,7 +673,7 @@ class ProtectionManager {
       await options.onPlan?.(globalThis.structuredClone(plan));
       return { ...plan, dryRun: true };
     }
-    if (plan.organization?.action === 'failed') {
+    if (plan.inventoryFailed || plan.organization?.action === 'failed') {
       return plan;
     }
     return this.applyPlan(plan, options);
