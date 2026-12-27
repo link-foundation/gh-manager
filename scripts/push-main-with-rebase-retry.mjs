@@ -175,7 +175,7 @@ export async function pushWithRecovery({
 
   if (releaseParent) {
     throw new Error(
-      'Remote main advanced after validation; rerun CI on current main. Release commits cannot be rebased.'
+      'Remote main advanced after validation. Start a fresh Checks and release run on main (changesets mode for pending changesets). Release commits cannot be rebased.'
     );
   }
 

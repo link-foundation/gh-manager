@@ -598,6 +598,65 @@ function getManualReleaseContext({
   context.needs.test = { result: testResult };
   return context;
 }
+it('revalidates current main after failed preflight through the ordinary changeset release', () => {
+  const { on, jobs } = parse(readWorkflow('.github/workflows/release.yml'));
+  const context = getManualReleaseContext({ releaseMode: 'changesets' });
+  const eligible = (job) => evaluateWorkflowIf(jobs[job].if, context);
+  expect(on.workflow_dispatch.inputs.release_mode.options).toContain(
+    'changesets'
+  );
+  for (const job of [
+    'detect-changes',
+    'test-compilation',
+    'check-file-line-limits',
+    'validate-docs',
+    'lint',
+    'test',
+    'npm-audit',
+    'release-preflight',
+  ]) {
+    expect(eligible(job)).toBe(true);
+    for (const result of ['failure', 'skipped', 'cancelled', 'abandoned']) {
+      context.needs[job].result = result;
+      expect(eligible('release')).toBe(false);
+    }
+    context.needs[job].result = 'success';
+  }
+  expect(eligible('release')).toBe(true);
+  expect(eligible('instant-release')).toBe(false);
+  expect(eligible('changeset-pr')).toBe(false);
+  const version = jobs.release.steps.find((step) => step.id === 'version');
+  expect(version.run).toBe(
+    'node scripts/version-and-commit.mjs --mode changeset'
+  );
+  expect(version.if).toContain("has_changesets == 'true'");
+  expect(
+    jobs.release.steps.find((step) => step.id === 'check_release').if
+  ).toBe("github.event_name == 'push'");
+  const required = jobs['pipeline-status'].steps.find(
+    (step) => step.env?.NEEDS_JSON
+  ).env.REQUIRED_SUCCESS_JOBS;
+  expect(
+    evaluateWorkflowIf(required.match(/\$\{\{([\s\S]*?)\}\}/)[1], context)
+  ).toBe(
+    'detect-changes test-compilation check-file-line-limits lint test validate-docs npm-audit release-preflight release'
+  );
+  context.cancelled = true;
+  expect(eligible('release')).toBe(false);
+  context.cancelled = false;
+  for (const ref of ['refs/heads/other', 'refs/tags/main']) {
+    context.github.ref = ref;
+    for (const job of ['release-preflight', 'npm-audit', 'release']) {
+      expect(eligible(job)).toBe(false);
+    }
+  }
+  context.github.ref = 'refs/heads/main';
+  for (const mode of ['checks', 'changeset-pr', 'instant', undefined]) {
+    context.github.event.inputs.release_mode = mode;
+    expect(eligible('release')).toBe(false);
+  }
+});
+
 describe('manual release quality gates', () => {
   it('uses the release credential job only for trusted default-branch events', () => {
     const workflow = readWorkflow('.github/workflows/release.yml');

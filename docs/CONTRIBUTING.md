@@ -120,6 +120,24 @@ The release process is fully automated:
 5. **npm publish** - Package is published via OIDC trusted publishing
 6. **GitHub Release** - A release is created with formatted notes
 
+### Retry pending changesets on current main
+
+If preflight failed, fix the reported credential or publisher setting first.
+In **Actions → Checks and release → Run workflow**, choose branch `main`
+and mode `changesets`. The equivalent CLI command is
+`gh workflow run release.yml --ref main -f release_mode=changesets`.
+
+Start a **new** run. Re-running an older attempt retains its original SHA,
+which may predate a screenshot commit or another change on `main`. The new
+run validates the selected main commit, including the full test matrix, npm
+audit and credential preflight. If main advances again before versioning,
+start another fresh run. No empty commit is needed.
+
+Only pending changesets determine the bump and release notes. The manual
+bump and description fields are ignored. With no pending changesets this
+mode publishes nothing. The default `checks` mode remains read-only.
+`instant` creates a separate bump and `changeset-pr` proposes a new changeset.
+
 ### Multiple Changesets
 
 If multiple PRs are merged before a release:
