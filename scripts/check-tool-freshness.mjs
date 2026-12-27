@@ -28,9 +28,18 @@ export function toolPins() {
   return pins;
 }
 
+// Review a new registry release again, even when the installed pin is unchanged.
 const constraints = new Map([
   [
-    'playwright@1.59.1',
+    '@types/node@24.19.5->26.6.12',
+    'Matches the Node 24 runtime used for release jobs',
+  ],
+  [
+    'browser-commander@0.8.1->0.37.2',
+    'The preview uses Playwright 1.59.1. Browser Commander 0.37 requires Playwright >=1.65.2 and Node >=26.14',
+  ],
+  [
+    'playwright@1.59.1->1.66.1',
     'Matches the digest-pinned browser image in example-app.yml',
   ],
 ]);
@@ -48,15 +57,20 @@ export async function compareTools(pins, fetchFn = fetch) {
         throw new Error(`HTTP ${response.status}`);
       }
       const data = await response.json();
-      if (data.name !== name || !data.version) {
+      if (
+        data.name !== name ||
+        typeof data.version !== 'string' ||
+        !/^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(data.version)
+      ) {
         throw new Error('Invalid registry metadata');
       }
       if (version !== data.version) {
+        const reason = constraints.get(`${pin}->${data.version}`);
         results.push({
           pin,
           latest: data.version,
-          reason: constraints.get(pin),
-          status: constraints.has(pin) ? 'constrained' : 'drift',
+          reason,
+          status: reason ? 'constrained' : 'drift',
         });
       }
     } catch (error) {
@@ -75,7 +89,9 @@ if (
     if (result.status === 'lookup failed') {
       process.exitCode = 1;
     } else if (result.status === 'drift') {
-      console.log(`::warning::Update ${result.pin} to ${result.latest}`);
+      console.log(
+        `::warning::Review ${result.pin} against registry version ${result.latest}`
+      );
     }
   }
 }

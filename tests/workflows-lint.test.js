@@ -218,7 +218,7 @@ describe('reproducible workflow tooling and runner policy', () => {
   });
   it('pins Secretlint 15 and uses the built-in recommended preset', () => {
     const cli = releaseWorkflow.match(/-p secretlint@(\d+\.\d+\.\d+)/)?.[1];
-    expect(cli).toBe('15.3.0');
+    expect(cli).toBe('15.4.0');
     expect(releaseWorkflow).not.toContain('secretlint-rule-preset-recommend@');
     expect(readFileSync('.secretlintrc.json', 'utf8')).toContain(
       '"id": "@secretlint/secretlint-rule-preset-recommend"'
