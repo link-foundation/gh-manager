@@ -46,7 +46,7 @@ path	base	template	proposed	comparison
 .github/workflows/javascript-first-gate.yml	-	b8b8ed2943a6	-	template-only
 .github/workflows/links.yml	5ff315d0837b	1911679045fb	8fff5b9c2542	adapted
 .github/workflows/npm-lock-audit.yml	-	b4b9b7eb1890	b4b9b7eb1890	identical
-.github/workflows/release.yml	538c008a94c4	6c7a2ec48b24	edfd56e9b566	adapted
+.github/workflows/release.yml	538c008a94c4	6c7a2ec48b24	30458fc94926	adapted
 .github/workflows/rerun-unacquired.yml	-	7ff86b39290c	85b5cb845297	adapted
 .github/workflows/security.yml	6c0e4219af36	54aebcfd2de2	eac087872841	adapted
 .github/workflows/workflows.yml	2a4ae4e36075	559b2e58829b	f1b3391661d8	adapted
@@ -54,7 +54,7 @@ path	base	template	proposed	comparison
 .gitignore	47d18783a3d5	d6a4d9047490	47d18783a3d5	project-specific
 .gitkeep	-	-	d463611bd45e	local-only
 .husky/pre-commit	2312dc587f61	6a28abfe71fd	6a28abfe71fd	identical
-.jscpd-baseline.json	-	-	cdc4d51dec71	local-only
+.jscpd-baseline.json	-	-	a18b0cfba784	local-only
 .jscpd.json	6e98b26f96ac	1c8e8c675bee	4b1aa32f3f70	adapted
 .lycheeignore	6285ad244b6c	6285ad244b6c	6285ad244b6c	identical
 .prettierignore	7c10a13820f6	7fff56c1e5f5	68f9118ee089	adapted
@@ -432,8 +432,8 @@ experiments/test-issue75-buildx-mirror-fallback.sh	eeea3d28d317	938af0db68fc	84d
 experiments/trace-changeset-fixture.cjs	-	e03f113d55fd	-	template-only
 experiments/use-m-cdn-unreachable.mjs	f4c535f5a3f4	24cb1d679779	f4c535f5a3f4	project-specific
 experiments/use-module-integration.mjs	-	-	de4a1ce1fb46	local-only
-package-lock.json	429c5c8a8214	e9d69b7e5b19	0ee48a327e96	adapted
-package.json	6eba5ab380cb	cf9bb92812e6	8d3c6b7d4d56	adapted
+package-lock.json	429c5c8a8214	e9d69b7e5b19	8e2babbbad5e	adapted
+package.json	6eba5ab380cb	cf9bb92812e6	0a115be58b28	adapted
 scripts/artifact-files.mjs	-	a28fa87fe9fe	a28fa87fe9fe	identical
 scripts/artifact-transport.mjs	-	e4d14c3d2b9f	e4d14c3d2b9f	identical
 scripts/bootstrap-dependencies.mjs	76406d821b34	790bcacdab36	790bcacdab36	identical
@@ -461,7 +461,7 @@ scripts/check-secrets.mjs	-	1fb4867d6ad3	1fb4867d6ad3	identical
 scripts/check-staged-formatting.mjs	-	d22ff2c0a49a	d22ff2c0a49a	identical
 scripts/check-status-gate-covers-all-jobs.mjs	-	b57d8afd3ec8	b57d8afd3ec8	identical
 scripts/check-stored-analysis.mjs	-	d467dc0775d8	d467dc0775d8	identical
-scripts/check-tool-freshness.mjs	-	53add197a3bd	53add197a3bd	identical
+scripts/check-tool-freshness.mjs	-	53add197a3bd	65f365b7ab0b	adapted
 scripts/check-version.mjs	84d100bffc3d	3a9bd1e18381	3a9bd1e18381	identical
 scripts/check-web-archive.mjs	b1cec02e7f69	44a64a847314	44a64a847314	identical
 scripts/create-github-release.mjs	748efecf31e3	1c0e1beae5c7	1c0e1beae5c7	identical
@@ -624,7 +624,7 @@ tests/checkout-credentials.test.js	-	ddf955c8ba0d	ddf955c8ba0d	identical
 tests/ci-audit-regressions.test.js	-	1a15d9422a36	fa5c857e14c4	adapted
 tests/ci-issue-299.test.js	-	0883d567bba4	-	template-only
 tests/ci-tiers.test.js	-	-	31e01dedfdd3	local-only
-tests/ci-timeouts.test.js	30783fb482fc	c5196e088eb7	c5196e088eb7	identical
+tests/ci-timeouts.test.js	30783fb482fc	c5196e088eb7	9b5f9d1f4c2a	adapted
 tests/ci-workflow-policy.test.js	-	d1b7fd9bbd3a	d1b7fd9bbd3a	identical
 tests/cli-args.test.js	7a9061d396a6	-	7a9061d396a6	local-only
 tests/cli.test.js	b78bbcc4fd13	-	b78bbcc4fd13	local-only
@@ -774,6 +774,7 @@ tests/smoke-test-package.test.js	0bebca42c929	be6dfe2655ab	6989da02902e	adapted
 tests/status-gate-coverage.test.js	-	26af430cb344	26af430cb344	identical
 tests/tag-prefix.test.js	f18cbcefe556	b790b3c6b28e	bbe5cbe56488	adapted
 tests/temp-cleanup.test.js	-	bbecb9592e66	bbecb9592e66	identical
+tests/tool-freshness.test.js	-	-	4aba88ff1a37	local-only
 tests/transient-links.test.js	-	67efd1b10f71	-	template-only
 tests/universal-app.test.js	921c8a4e9774	946bc8b89887	876752cabee7	adapted
 tests/use-module-cache.test.js	8ef217ef7b5b	-	8ef217ef7b5b	local-only
@@ -792,4 +793,4 @@ tests/wayback-cli.test.js	-	0d7e069536c1	-	template-only
 tests/wayback-retry.test.js	-	95bddcb4f6b7	-	template-only
 tests/workflow-permissions.test.js	2794f04de2bb	3c07c5db8dec	3c07c5db8dec	identical
 tests/workflow-reliability.test.js	893f23a47c0a	a4acb8d975ab	18809bcff028	adapted
-tests/workflows-lint.test.js	2aa62a5cb3a6	20c79c7a1a42	20c79c7a1a42	identical
+tests/workflows-lint.test.js	2aa62a5cb3a6	20c79c7a1a42	979e68a69b11	adapted
