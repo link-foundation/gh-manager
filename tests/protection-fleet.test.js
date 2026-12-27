@@ -1,4 +1,4 @@
-import { it } from 'node:test';
+import { it } from 'test-anywhere';
 import assert from 'node:assert/strict';
 import { protectionRuleset, repository } from './fixtures/protection-api.js';
 import { cleanup, migration, classic } from './fixtures/classic-inventory.js';

@@ -304,6 +304,25 @@ export function checkCliEntryPoints({
       throw new Error(`CLI ${binEntry.name} produced no stdout`);
     }
 
+    if (binEntry.name === 'gh-manager') {
+      const help = runCommandFn(binPath, ['protect', '--help'], {
+        cwd: workspace,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      for (const flag of [
+        '--default-branch',
+        '--organization-only',
+        '--per-repository',
+        '--cleanup-classic',
+        '--include-live-branches',
+        '--plan',
+      ]) {
+        if (!String(help).includes(flag)) {
+          throw new Error(`Installed gh-manager protect is missing ${flag}`);
+        }
+      }
+    }
     stdout(formatOutputPreview(output));
     stdout(`CLI OK: ${binEntry.name}`);
   }

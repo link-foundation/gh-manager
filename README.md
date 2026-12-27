@@ -228,18 +228,21 @@ mode with `--org`. For a single repository, specify `--default-branch`
 explicitly to distinguish this operation from a scoped drift audit.
 
 `--organization-only` forbids fallback, including for all-branch policies.
-Dynamic protection never falls back automatically. An upgrade-required 403
+Dynamic protection never falls back automatically. An upgrade-required 403 or 422
 reports the organization ruleset capability separately from missing access.
 Choose `--per-repository` with `--org` to install local rulesets instead.
 These track renamed defaults, but rerun for newly created repositories.
 A same-name active history-only `~ALL` rule with no bypasses can be narrowed
 after reviewing its diff. Mixed policies are preserved. The dynamic route
-never writes classic protections.
+never writes classic protections. The selectors `--branch` and `--ruleset`
+require a scoped `--from` audit for one repository.
 
 Verification reads the saved scope, checks both rules by ruleset ID on the
 current default, and checks that the same ID is absent on a synthetic
 non-default branch. GitHub evaluates that name without creating a branch.
-Other effective restrictions and classic protection can still block pushes.
+A verified ID can coexist with broader policies. When other rules cover the
+sample, `aggregateCoverage: "partial"` and `remainingRulesets` identify those
+restrictions. Other effective restrictions and classic protection can still block pushes.
 `ordinaryPushesAllowed` reports what branch protection permits for a writer.
 No test push occurs. Repository permissions, token scopes and workflow logic
 still apply. In particular, **`github.ref_protected` can remain true** with
@@ -266,10 +269,16 @@ including obsolete names, plus repository and inherited rulesets. Inspect
 approved IDs into each repository's initially empty `approvedIds` array.
 `--yes` confirms a reviewed plan and cannot select additional IDs.
 
-Only literal default or stale patterns that restrict pushes with empty
-allowances and no separate blocking policy are eligible. Wildcards, other
-live branches, mixed restrictions, tags and inherited policies are left in
-place. Archived repositories are skipped. Cleanup needs a default branch
+By default, only literal default or stale patterns that restrict pushes with
+empty allowances and no separate blocking policy are eligible. To review live
+non-default branches too, add **`--include-live-branches` to both commands**
+(library option `includeLiveBranches: true`). Inspect each candidate's branch,
+ID and protections lost. Removing a classic rule can allow force pushes and
+deletion on that branch. The replacement protects only the current default.
+The command never deletes branches. Wildcards, mixed restrictions, tags and
+inherited policies stay in place. Review `retainedIds` and the ruleset backup
+for remaining restrictions. An unapproved classic default blocker stops an apply.
+A missing, new, transferred or newly archived repository requires fresh review. Archived repositories are skipped. Cleanup needs a default branch
 and administrative access. It verifies the replacement before deletion,
 rechecks the inventory around each ID and reports any remaining blockers.
 The GitHub deletion mutation has no conditional version field. Avoid
@@ -280,7 +289,14 @@ repository. Retry the same reviewed file after interruption. A changed
 default, edited rule or changed scope requires a fresh preview and review.
 Library callers use `defaultBranch`, `organizationOnly` or `perRepository`,
 and `cleanupClassic` with `dryRun: true`, then supply the reviewed result
-as `savedPlan` with a `confirm` callback.
+as `savedPlan` with a `confirm` callback. Use `rulesetWrite` and `classicWrites`
+to distinguish rejected, acknowledged, reconciled and unknown outcomes. Inspect
+GitHub before retrying an unknown write. A lost deletion acknowledgement stops
+cleanup even if the ID can be confirmed absent. No mutation is automatically
+retried. Pass an AbortSignal as `signal` when creating the manager to cancel a
+bulk operation. `requestTimeout` bounds each API request including body reads
+(default 15000 ms). A zero verification timeout allows one immediate read
+with a 50 ms deadline.
 
 #### Reviewed scoped rulesets and required-check drift
 
@@ -1025,7 +1041,8 @@ See [CI-TIMEOUT-BUDGETS.md](docs/CI-TIMEOUT-BUDGETS.md).
 
 Individual tests are also capped inside supported runners:
 `npm test` runs `node --test --test-timeout=30000`, and the CI Bun
-runner uses `bun test --timeout 30000`. Both bound a _single test_, not
+runner uses `bun test --timeout 30000`. The use-m integration has its own
+100-second deadline for the network probe, retries and package install. Both defaults bound a _single test_, not
 the suite, which is why the suite budget above exists. Deno does not
 provide a single global per-test timeout flag, so Deno tests are
 protected by their step budget and the matrix job backstop.

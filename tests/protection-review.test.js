@@ -1,4 +1,4 @@
-import { it } from 'node:test';
+import { it } from 'test-anywhere';
 import assert from 'node:assert/strict';
 import {
   classic,

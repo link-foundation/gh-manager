@@ -192,3 +192,21 @@ describe('smoke-test-package entry point checks', () => {
     ).toBe(['one', 'two', 'three', 'four', 'five'].join('\n'));
   });
 });
+
+it('rejects installed gh-manager builds missing reviewed protection flags', () => {
+  let error;
+  try {
+    checkCliEntryPoints({
+      binEntries: [{ name: 'gh-manager' }],
+      workspace: '/tmp/work',
+      stdout() {},
+      runCommandFn: (_command, args) =>
+        args[0] === 'protect'
+          ? '--default-branch --organization-only --per-repository --cleanup-classic --plan'
+          : 'gh-manager',
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error?.message).toContain('--include-live-branches');
+});

@@ -357,7 +357,7 @@ export interface RestClient {
   ) => Promise<unknown>;
   send: (
     path: string,
-    options?: { method?: string; body?: unknown }
+    options?: { method?: string; body?: unknown; signal?: AbortSignal }
   ) => Promise<{ status: number; ok: boolean; body: unknown }>;
   text: (path: string) => Promise<string | UnavailableLogs>;
   listPackages: (options: {
@@ -923,7 +923,34 @@ export type ProtectionTarget =
   | { user: string; org?: never; repo?: never }
   | { repo: Repository; org?: never; user?: never };
 
+export interface ProtectionWrite {
+  method: 'POST' | 'PUT' | 'deleteBranchProtectionRule';
+  target: string;
+  id?: number | string;
+  outcome: 'acknowledged' | 'reconciled' | 'unknown' | 'rejected';
+}
 export interface ProtectionEntry {
+  rulesetWrite?: ProtectionWrite;
+  classicWrites?: ProtectionWrite[];
+  rateLimited?: boolean;
+  aggregateCoverage?: 'partial';
+  remainingRulesets?: Array<{
+    id: number;
+    type: string;
+    source?: string;
+    sourceType?: string;
+    name?: string;
+  }>;
+  warnings?: string[];
+  unknownIds?: string[];
+  retainedIds?: string[];
+  blockers?: string[];
+  candidates?: Array<{
+    id: string;
+    branch: string;
+    live: boolean;
+    loss: string[];
+  }>;
   default_branch?: string;
   capability?: 'organization-rulesets';
   excludedBranchSample?: string;
@@ -960,12 +987,14 @@ export interface ProtectionPlan {
   target: ProtectionTarget;
   policy: { name: string; rules: ProtectionRule[]; defaultBranch?: boolean };
   inventory: Array<{
+    id?: number;
     full_name: string;
     default_branch?: string;
     archived: boolean;
     fork: boolean;
   }>;
   cleanupClassic?: boolean;
+  includeLiveBranches?: boolean;
   warning?: string;
   repositories: ProtectionEntry[];
   organization?: ProtectionEntry;
@@ -978,6 +1007,7 @@ export interface ProtectionOptions {
   organizationOnly?: boolean;
   perRepository?: boolean;
   cleanupClassic?: boolean;
+  includeLiveBranches?: boolean;
   /** Reviewed dry-run backup including explicit per-repository approvedIds. */
   savedPlan?: ProtectionPlan;
   name?: string;
@@ -1016,6 +1046,8 @@ export declare function createProtectionManager(options: {
   rest: RestClient;
   log?: { debug: (message: string) => void };
   verificationTimeout?: number;
+  requestTimeout?: number;
+  signal?: AbortSignal;
 }): ProtectionManager;
 
 export declare const DEFAULT_PROTECTION_RULES: readonly Readonly<ProtectionRule>[];
@@ -1107,6 +1139,7 @@ export interface RulesetDriftPlan {
 }
 
 export interface RulesetDriftResult extends RulesetDriftPlan {
+  rulesetWrite?: ProtectionWrite;
   changed: boolean;
   verified?: boolean;
   id?: number;
@@ -1138,6 +1171,8 @@ export declare function createRulesetDrift(options: {
   rest: RestClient;
   log?: { debug: (message: string) => void };
   verificationTimeout?: number;
+  requestTimeout?: number;
+  signal?: AbortSignal;
 }): RulesetDrift;
 
 /** Whether a --from document is a scoped (conditions-bearing) ruleset. */
