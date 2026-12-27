@@ -7,15 +7,7 @@ import { repoPath } from '../github/rest.js';
 
 export class ProtectionApiError extends CliError {
   constructor(response, path) {
-    const detail = redactLine(
-      String(response.body?.message ?? 'Request failed')
-    ).slice(0, 500);
-    const limited =
-      response.status === 429 ||
-      (response.status === 403 &&
-        (response.remaining === '0' ||
-          response.retryAfter ||
-          /rate limit|abuse/i.test(detail)));
+    const { detail, limited } = responseDetails(response);
     const org = path.startsWith('/orgs/');
     const permission = org
       ? 'Organization rulesets need org admin access and admin:org scope. A 404 can hide missing permissions; run gh auth refresh -s admin:org or inspect organization Settings > Rules with your browser session.'
@@ -255,4 +247,17 @@ export class ProtectionApi {
   branches(repo) {
     return this.pages(`${repoPath(repo)}/branches`);
   }
+}
+
+function responseDetails(response) {
+  const detail = redactLine(
+    String(response.body?.message ?? 'Request failed')
+  ).slice(0, 500);
+  const limited =
+    response.status === 429 ||
+    (response.status === 403 &&
+      (response.remaining === '0' ||
+        response.retryAfter ||
+        /rate limit|abuse/i.test(detail)));
+  return { detail, limited };
 }

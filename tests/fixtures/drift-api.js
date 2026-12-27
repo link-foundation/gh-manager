@@ -88,13 +88,6 @@ export function driftApi(options = {}) {
   const calls = [];
   let nextId = 900;
   let clock = 0;
-  const reply = (body, status = 200) => ({
-    ok: status < 400,
-    status,
-    headers: { get: () => null },
-    json: async () => JSON.parse(JSON.stringify(body)),
-    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
-  });
   const failedRun = {
     id: 77,
     status: 'completed',
@@ -138,79 +131,30 @@ export function driftApi(options = {}) {
   }
 
   function route(path, method, body, page) {
-    if (path === base) {
-      return reply({
-        name: 'links-notation',
-        full_name: REPO,
-        default_branch: 'main',
-        archived: false,
-        ...options.repository,
-      });
+    const repository = repositoryRoute({
+      path,
+      base,
+      reply,
+      options,
+      state,
+      page,
+      effective,
+    });
+    if (repository) {
+      return repository;
     }
-    if (path === `${base}/branches/main`) {
-      return reply({ name: 'main', commit: { sha: HEAD } });
-    }
-    if (path.startsWith(`${base}/branches/`) && path.endsWith('/protection')) {
-      return state.classic && path === `${base}/branches/main/protection`
-        ? reply(state.classic)
-        : reply({ message: 'Branch not protected' }, 404);
-    }
-    if (path.startsWith(`${base}/branches/`)) {
-      return reply({ message: 'Branch not found' }, 404);
-    }
-    if (path.startsWith(`${base}/rules/branches/`)) {
-      const branch = decodeURIComponent(path.split('/rules/branches/')[1]);
-      return reply(page > 1 ? [] : effective(branch));
-    }
-    if (path === `${base}/actions/workflows`) {
-      return reply({
-        workflows: Object.keys(state.workflows).map((file, index) => ({
-          id: index + 1,
-          path: file,
-        })),
-      });
-    }
-    const runs = path.match(/\/actions\/workflows\/([^/]+)\/runs$/);
-    if (runs) {
-      const failed = options.failedLog !== undefined && runs[1] === 'ci.yml';
-      return reply({ workflow_runs: failed ? [failedRun] : [] });
-    }
-    if (path === `${base}/actions/runs/77`) {
-      return reply(failedRun);
-    }
-    if (path === `${base}/actions/runs/77/jobs`) {
-      return reply({
-        jobs: [{ id: 78, name: 'Kotlin', conclusion: 'failure' }],
-      });
-    }
-    if (path === `${base}/actions/jobs/78/logs`) {
-      return reply(options.failedLog ?? '');
-    }
-    if (
-      path === `${base}/git/trees/${HEAD}` ||
-      path === `${base}/git/trees/main`
-    ) {
-      return reply({
-        sha: HEAD,
-        truncated: false,
-        tree: blobs().map(({ path: file, type, sha }) => ({
-          path: file,
-          type,
-          sha,
-        })),
-      });
-    }
-    const blob = path.match(/\/git\/blobs\/(.+)$/);
-    if (blob) {
-      const found = blobs().find((item) => item.sha === blob[1]);
-      return reply({
-        encoding: 'base64',
-        content: Buffer.from(found.content).toString('base64'),
-      });
-    }
-    if (path === `${base}/commits/${HEAD}/check-runs`) {
-      const runs = state.checkRuns.slice((page - 1) * 100, page * 100);
-      return reply({ total_count: state.checkRuns.length, check_runs: runs });
+    const evidence = evidenceRoute({
+      path,
+      base,
+      reply,
+      options,
+      state,
+      page,
+      failedRun,
+      blobs,
+    });
+    if (evidence) {
+      return evidence;
     }
     if (path === `${base}/rulesets`) {
       if (method === 'POST') {
@@ -281,3 +225,108 @@ export function driftApi(options = {}) {
     writes: () => calls.filter((call) => call.method !== 'GET'),
   };
 }
+
+function repositoryRoute({
+  path,
+  base,
+  reply,
+  options,
+  state,
+  page,
+  effective,
+}) {
+  if (path === base) {
+    return reply({
+      name: 'links-notation',
+      full_name: REPO,
+      default_branch: 'main',
+      archived: false,
+      ...options.repository,
+    });
+  }
+  if (path === `${base}/branches/main`) {
+    return reply({ name: 'main', commit: { sha: HEAD } });
+  }
+  if (path.startsWith(`${base}/branches/`) && path.endsWith('/protection')) {
+    return state.classic && path === `${base}/branches/main/protection`
+      ? reply(state.classic)
+      : reply({ message: 'Branch not protected' }, 404);
+  }
+  if (path.startsWith(`${base}/branches/`)) {
+    return reply({ message: 'Branch not found' }, 404);
+  }
+  if (path.startsWith(`${base}/rules/branches/`)) {
+    const branch = decodeURIComponent(path.split('/rules/branches/')[1]);
+    return reply(page > 1 ? [] : effective(branch));
+  }
+}
+
+function evidenceRoute({
+  path,
+  base,
+  reply,
+  options,
+  state,
+  page,
+  failedRun,
+  blobs,
+}) {
+  if (path === `${base}/actions/workflows`) {
+    return reply({
+      workflows: Object.keys(state.workflows).map((file, index) => ({
+        id: index + 1,
+        path: file,
+      })),
+    });
+  }
+  const runs = path.match(/\/actions\/workflows\/([^/]+)\/runs$/);
+  if (runs) {
+    const failed = options.failedLog !== undefined && runs[1] === 'ci.yml';
+    return reply({ workflow_runs: failed ? [failedRun] : [] });
+  }
+  if (path === `${base}/actions/runs/77`) {
+    return reply(failedRun);
+  }
+  if (path === `${base}/actions/runs/77/jobs`) {
+    return reply({
+      jobs: [{ id: 78, name: 'Kotlin', conclusion: 'failure' }],
+    });
+  }
+  if (path === `${base}/actions/jobs/78/logs`) {
+    return reply(options.failedLog ?? '');
+  }
+  if (
+    path === `${base}/git/trees/${HEAD}` ||
+    path === `${base}/git/trees/main`
+  ) {
+    return reply({
+      sha: HEAD,
+      truncated: false,
+      tree: blobs().map(({ path: file, type, sha }) => ({
+        path: file,
+        type,
+        sha,
+      })),
+    });
+  }
+  const blob = path.match(/\/git\/blobs\/(.+)$/);
+  if (blob) {
+    const found = blobs().find((item) => item.sha === blob[1]);
+    return reply({
+      encoding: 'base64',
+      content: Buffer.from(found.content).toString('base64'),
+    });
+  }
+  if (path === `${base}/commits/${HEAD}/check-runs`) {
+    const runs = state.checkRuns.slice((page - 1) * 100, page * 100);
+    return reply({ total_count: state.checkRuns.length, check_runs: runs });
+  }
+}
+
+const reply = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  headers: { get: () => null },
+  json: async () => JSON.parse(JSON.stringify(body)),
+  text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+});

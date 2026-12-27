@@ -53,32 +53,7 @@ function stringList(value, label) {
 
 /** Validate a reviewed repository ruleset and return a normalized copy. */
 export function scopedPolicy(document) {
-  if (!isScopedDocument(document) || !Array.isArray(document.rules)) {
-    throw usage(
-      'A scoped protection policy needs conditions.ref_name and a rules array.'
-    );
-  }
-  const unknown = Object.keys(document).filter(
-    (key) => !DOCUMENT_KEYS.has(key)
-  );
-  if (unknown.length) {
-    throw usage(
-      `Scoped protection policies accept ${[...DOCUMENT_KEYS].join(', ')}; remove ${unknown.join(', ')}.`
-    );
-  }
-  if ((document.target ?? 'branch') !== 'branch') {
-    throw usage('Scoped protection policies must target branches.');
-  }
-  if ((document.enforcement ?? 'active') !== 'active') {
-    throw usage(
-      'A reviewed policy must use enforcement: active; gh-manager never lowers enforcement.'
-    );
-  }
-  if ((document.bypass_actors ?? []).length) {
-    throw usage(
-      'gh-manager never adds bypass actors; add them deliberately in repository Settings > Rules.'
-    );
-  }
+  validatePolicyDocument(document);
   const conditions = document.conditions ?? {};
   const extra = Object.keys(conditions).filter((key) => key !== 'ref_name');
   if (extra.length || !conditions.ref_name) {
@@ -308,7 +283,7 @@ function mergeChecks(current, wanted, allowed, changes, conflicts) {
   return checks;
 }
 
-function mergeParameters(type, current = {}, wanted = {}, options) {
+function mergeParameters(type, current = {}, wanted, options) {
   const { changes, conflicts } = options;
   const merged = { ...current };
   for (const [key, value] of Object.entries(wanted)) {
@@ -329,11 +304,7 @@ function mergeParameters(type, current = {}, wanted = {}, options) {
     if (before === undefined) {
       merged[key] = clone(value);
       changes.push(`set ${type}.${key} to ${JSON.stringify(value)}`);
-    } else if (
-      (type === 'required_status_checks' &&
-        key === 'strict_required_status_checks_policy') ||
-      (type === 'pull_request' && REVIEW_FLAGS.includes(key))
-    ) {
+    } else if (strengthenedByTrue(type, key)) {
       // Booleans that only strengthen when true keep the stronger value.
       if (value === true) {
         merged[key] = true;
@@ -487,5 +458,42 @@ export function rulesetContains(saved, body) {
           strengthenRule(item, rule).conflicts.length === 0
       )
     )
+  );
+}
+
+function validatePolicyDocument(document) {
+  if (!isScopedDocument(document) || !Array.isArray(document.rules)) {
+    throw usage(
+      'A scoped protection policy needs conditions.ref_name and a rules array.'
+    );
+  }
+  const unknown = Object.keys(document).filter(
+    (key) => !DOCUMENT_KEYS.has(key)
+  );
+  if (unknown.length) {
+    throw usage(
+      `Scoped protection policies accept ${[...DOCUMENT_KEYS].join(', ')}; remove ${unknown.join(', ')}.`
+    );
+  }
+  if ((document.target ?? 'branch') !== 'branch') {
+    throw usage('Scoped protection policies must target branches.');
+  }
+  if ((document.enforcement ?? 'active') !== 'active') {
+    throw usage(
+      'A reviewed policy must use enforcement: active; gh-manager never lowers enforcement.'
+    );
+  }
+  if ((document.bypass_actors ?? []).length) {
+    throw usage(
+      'gh-manager never adds bypass actors; add them deliberately in repository Settings > Rules.'
+    );
+  }
+}
+
+function strengthenedByTrue(type, key) {
+  return (
+    (type === 'required_status_checks' &&
+      key === 'strict_required_status_checks_policy') ||
+    (type === 'pull_request' && REVIEW_FLAGS.includes(key))
   );
 }

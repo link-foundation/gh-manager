@@ -25,12 +25,7 @@ export function verificationError(message) {
 
 // The branch rules API also evaluates hypothetical refs, even in a one-branch repository.
 export async function verifyHistory(manager, entry, replacement, ref) {
-  const branch = ref?.name;
-  if (!branch) {
-    throw verificationError(
-      'No default branch to verify. Classic protections were retained.'
-    );
-  }
+  const branch = requiredBranch(ref);
   const base = `${repoPath(entry.repo)}/rules/branches`;
   const rules = await manager.api.verify(
     (signal) =>
@@ -95,4 +90,14 @@ export async function verifyHistory(manager, entry, replacement, ref) {
     branchVerification:
       'Default branch and one synthetic non-default sample verified.',
   };
+}
+
+function requiredBranch(ref) {
+  const branch = ref?.name;
+  if (!branch) {
+    throw verificationError(
+      'No default branch to verify. Classic protections were retained.'
+    );
+  }
+  return branch;
 }

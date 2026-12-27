@@ -17,14 +17,9 @@ export function workflowRequirements({ path, content }) {
       },
     ];
   }
-  const lineCounter = new LineCounter();
-  const document = parseDocument(content, { lineCounter });
-  if (document.errors.length) {
-    throw new CliError(`Unreadable workflow YAML: ${path}`);
-  }
-  const workflow = document.toJS();
+  const { lineCounter, document, workflow } = parseWorkflow(content, path);
   const requirements = [];
-  for (const [jobId, job] of Object.entries(workflow?.jobs ?? {})) {
+  for (const [jobId, job] of Object.entries(workflow)) {
     for (const [index, step] of (job.steps ?? []).entries()) {
       const uses = String(step.uses ?? '')
         .split('@')[0]
@@ -85,4 +80,14 @@ export function workflowRequirements({ path, content }) {
     }
   }
   return requirements;
+}
+
+function parseWorkflow(content, path) {
+  const lineCounter = new LineCounter();
+  const document = parseDocument(content, { lineCounter });
+  if (document.errors.length) {
+    throw new CliError(`Unreadable workflow YAML: ${path}`);
+  }
+  const workflow = document.toJS();
+  return { lineCounter, document, workflow: workflow?.jobs ?? {} };
 }

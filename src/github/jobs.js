@@ -169,20 +169,7 @@ async function collectJobs({ checks, rest, repo, run, attempt, read, fail }) {
     if (attempt && job.run_attempt !== attempt) {
       continue;
     }
-    const previous = jobs.get(job.name);
-    if (previous?.run_attempt === job.run_attempt && previous.id !== job.id) {
-      throw fail('ambiguous-job-identity');
-    }
-    if (!previous || previous.run_attempt < job.run_attempt) {
-      jobs.set(job.name, {
-        ...job,
-        discovery: {
-          source: 'check-runs',
-          checkRunId: check.id,
-          runAttempt: run.run_attempt,
-        },
-      });
-    }
+    recordJob(jobs, job, check, run, fail);
   }
   return [...jobs.values()];
 }
@@ -255,5 +242,22 @@ export async function discoverJobs({ rest, repo, id, attempt, sleep, log }) {
       `Actions job list unavailable for run ${id}; validating source check-runs`
     );
     return recoverJobs(rest, repo, id, attempt, read);
+  }
+}
+
+function recordJob(jobs, job, check, run, fail) {
+  const previous = jobs.get(job.name);
+  if (previous?.run_attempt === job.run_attempt && previous.id !== job.id) {
+    throw fail('ambiguous-job-identity');
+  }
+  if (!previous || previous.run_attempt < job.run_attempt) {
+    jobs.set(job.name, {
+      ...job,
+      discovery: {
+        source: 'check-runs',
+        checkRunId: check.id,
+        runAttempt: run.run_attempt,
+      },
+    });
   }
 }

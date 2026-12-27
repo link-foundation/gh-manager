@@ -1,10 +1,7 @@
 /**
  * A cache of the organization settings that gate package operations.
  *
- * Reading these settings costs a browser navigation, and they change rarely —
- * usually never, and when they do it is because this tool changed them. Making
- * a package public therefore opened the organization settings page every time
- * only to be told the same thing it was told the run before.
+ * Caching these rarely changing settings avoids repeated browser navigations.
  *
  * The cache is written in links notation, which is what the rest of the
  * foundation uses for small structured records, and lives in the application
@@ -17,8 +14,7 @@
  * A cached entry is a hint, never an authority. It answers "is this operation
  * worth attempting" so a run can skip a navigation it does not need; it never
  * decides that an operation succeeded. The page and the API remain the only
- * things that confirm a change, so a stale entry costs one wasted attempt
- * rather than a wrong answer.
+ * things that confirm a change, so a stale entry costs one wasted attempt.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -74,7 +70,7 @@ function byId(links, id) {
  * Find the group a bare name introduces, and return the rest of its members.
  *
  * `(packages (containers ...))` parses as an unnamed link whose first value is
- * the name and whose remaining values are the members, rather than as a link
+ * the name and whose remaining values are the members. It has no link
  * whose id is the name. Only `(name: value)` puts the name in `id`, so a group
  * has to be located by its first value.
  * @param {Array<Object>} links - Parsed links to search
@@ -166,7 +162,7 @@ export function createOrgSettingsCache({
     /**
      * Read the cached settings of an organization.
      *
-     * A missing, unreadable, or expired entry is a miss rather than an error:
+     * A missing, unreadable, or expired entry is a cache miss.
      * the caller reads the page instead, which is what it would have done
      * without a cache at all.
      * @param {string} org - Organization login
@@ -227,7 +223,7 @@ export function createOrgSettingsCache({
      * Forget the cached settings of an organization.
      *
      * Called after the tool changes a setting, so the next read reflects what
-     * the tool just did rather than what it saw before.
+     * the tool just did.
      * @param {string} org - Organization login
      * @returns {void}
      */

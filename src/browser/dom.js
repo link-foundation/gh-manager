@@ -504,224 +504,12 @@ export function confirmationPhrase(dialogText) {
  * @param {{feature: string, action: string}|null} [options.mark] - Control to mark
  * @returns {Promise<{rows: Array<Object>, marked: Object|null}>} Row states and marking result
  */
-export function inspectSecurityRows(
+export async function inspectSecurityRows(
   commander,
   { features, controls, lockPhrases, mark = null }
 ) {
-  return commander.evaluate({
-    fn: ({ attribute, wanted, enableLabels, disableLabels, locks, target }) => {
-      for (const marked of document.querySelectorAll(`[${attribute}]`)) {
-        marked.removeAttribute(attribute);
-      }
-
-      const CONTROLS =
-        'button, a, summary, input[type="submit"], [role="button"]';
-      const CHECKBOXES =
-        'input[type="checkbox"], [role="switch"], [role="checkbox"], button[aria-pressed="true"], button[aria-pressed="false"]';
-      const ROWS =
-        '.Box-row, .ControlGroup-item, [data-security-row], fieldset';
-      const HEADINGS =
-        'h1, h2, h3, h4, h5, h6, strong, b, summary, label, legend, span, div, p, td, th, a';
-
-      const normalize = (value) =>
-        String(value || '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .toLowerCase();
-
-      const labelOf = (element) =>
-        normalize(
-          [
-            element.innerText || '',
-            element.getAttribute('aria-label') || '',
-            element.value || '',
-          ].join(' ')
-        );
-
-      // Retain rows GitHub adds even before this release knows their names.
-      for (const element of document.querySelectorAll(
-        'h3, h4, [data-security-heading], .ControlGroup-item-title'
-      )) {
-        const label = (element.innerText || element.textContent || '').trim();
-        const text = normalize(label);
-        const container = element.closest(ROWS);
-        if (
-          container &&
-          text &&
-          !wanted.some((entry) => entry.headings.includes(text))
-        ) {
-          wanted.push({
-            id: `page-${encodeURIComponent(text)}`,
-            label,
-            headings: [text],
-          });
-        }
-      }
-      const headings = [];
-
-      for (const element of document.querySelectorAll(HEADINGS)) {
-        const text = normalize(element.innerText || element.textContent);
-        const feature = wanted.find((entry) => entry.headings.includes(text));
-
-        if (feature) {
-          headings.push({ id: feature.id, element });
-        }
-      }
-
-      // The same wording matches a heading and every wrapper around it, so the
-      // innermost element wins: the wrappers are what would make a row look
-      // like it spans two features.
-      const innermost = headings.filter(
-        (heading) =>
-          !headings.some(
-            (other) =>
-              other !== heading &&
-              other.id === heading.id &&
-              heading.element.contains(other.element)
-          )
-      );
-
-      const controlIn = (container, labels) => {
-        for (const control of container.querySelectorAll(CONTROLS)) {
-          if (labels.includes(labelOf(control))) {
-            return control;
-          }
-        }
-
-        return null;
-      };
-
-      const rowOf = (element) => {
-        const explicit = element.closest(ROWS);
-        if (explicit) {
-          return explicit;
-        }
-        let node = element;
-
-        for (let step = 0; step < 6 && node; step += 1) {
-          if (
-            controlIn(node, enableLabels) ||
-            controlIn(node, disableLabels) ||
-            node.querySelector(CHECKBOXES)
-          ) {
-            return node;
-          }
-
-          node = node.parentElement;
-        }
-
-        return element.closest(ROWS);
-      };
-
-      const featuresIn = (row) =>
-        new Set(
-          innermost
-            .filter((heading) => row.contains(heading.element))
-            .map((heading) => heading.id)
-        ).size;
-
-      const rowFor = (id) => {
-        const heading = innermost.find((entry) => entry.id === id);
-
-        if (!heading) {
-          return { reason: 'no-heading' };
-        }
-
-        const row = rowOf(heading.element);
-
-        if (!row) {
-          return { reason: 'no-control' };
-        }
-
-        return featuresIn(row) > 1 ? { reason: 'ambiguous-row' } : { row };
-      };
-
-      const inspect = (feature) => {
-        const { row, reason } = rowFor(feature.id);
-
-        if (!row) {
-          return {
-            id: feature.id,
-            found: false,
-            state: 'unknown',
-            locked: false,
-            reason,
-          };
-        }
-
-        const disable = controlIn(row, disableLabels);
-        const enable = controlIn(row, enableLabels);
-        const checkbox = row.querySelector(CHECKBOXES);
-        const control = checkbox || disable || enable;
-        const text = normalize(
-          [
-            row.innerText || row.textContent,
-            ...[...row.querySelectorAll('span, p, [role="status"]')].map(
-              (node) => node.innerText || node.textContent
-            ),
-          ].join(' ')
-        );
-        const state = checkbox
-          ? (
-              typeof checkbox.checked === 'boolean'
-                ? checkbox.checked
-                : checkbox.hasAttribute('checked') ||
-                  checkbox.getAttribute('aria-checked') === 'true' ||
-                  checkbox.getAttribute('aria-pressed') === 'true'
-            )
-            ? 'enabled'
-            : 'disabled'
-          : disable
-            ? 'enabled'
-            : enable
-              ? 'disabled'
-              : /\bdisabled\b|not enabled/.test(text)
-                ? 'disabled'
-                : /\benabled\b/.test(text)
-                  ? 'enabled'
-                  : 'unknown';
-        return {
-          id: feature.id,
-          label: feature.label,
-          headings: feature.headings,
-          found: true,
-          state,
-          locked:
-            !control ||
-            control.hasAttribute('disabled') ||
-            control.getAttribute('aria-disabled') === 'true' ||
-            locks.some((phrase) => text.includes(phrase)),
-          text: (row.innerText || row.textContent || '').trim().slice(0, 300),
-        };
-      };
-
-      const markControl = () => {
-        const { row, reason } = rowFor(target.feature);
-
-        if (!row) {
-          return { found: false, reason };
-        }
-
-        const labels =
-          target.action === 'enable' ? enableLabels : disableLabels;
-        const control = controlIn(row, labels) || row.querySelector(CHECKBOXES);
-
-        if (!control) {
-          return { found: false, reason: 'no-such-control' };
-        }
-
-        control.setAttribute(attribute, '1');
-        return {
-          found: true,
-          text: (control.innerText || '').trim().slice(0, 120),
-        };
-      };
-
-      return {
-        rows: wanted.map(inspect),
-        marked: target ? markControl() : null,
-      };
-    },
+  const { rows, marked } = await commander.evaluate({
+    fn: inspectSecurityDocument,
     args: [
       {
         attribute: MARK_ATTRIBUTE,
@@ -732,9 +520,230 @@ export function inspectSecurityRows(
         })),
         enableLabels: controls.enable,
         disableLabels: controls.disable,
-        locks: lockPhrases,
+        selectors: {
+          CONTROLS: 'button, a, summary, input[type="submit"], [role="button"]',
+          CHECKBOXES:
+            'input[type="checkbox"], [role="switch"], [role="checkbox"], button[aria-pressed="true"], button[aria-pressed="false"]',
+          ROWS: '.Box-row, .ControlGroup-item, [data-security-row], fieldset',
+          HEADINGS:
+            'h1, h2, h3, h4, h5, h6, strong, b, summary, label, legend, span, div, p, td, th, a',
+        },
         target: mark,
       },
     ],
   });
+
+  return {
+    rows: rows.map((row) => securityRowState(row, lockPhrases)),
+    marked,
+  };
+}
+
+function securityRowState(row, locks) {
+  if (!row.found) {
+    return { ...row, state: 'unknown', locked: false };
+  }
+  const {
+    checked,
+    disable,
+    enable,
+    statusText: text,
+    inactive,
+    ...details
+  } = row;
+  const state =
+    checked !== null
+      ? checked
+        ? 'enabled'
+        : 'disabled'
+      : disable
+        ? 'enabled'
+        : enable
+          ? 'disabled'
+          : /\bdisabled\b|not enabled/.test(text)
+            ? 'disabled'
+            : /\benabled\b/.test(text)
+              ? 'enabled'
+              : 'unknown';
+  return {
+    ...details,
+    state,
+    locked: inactive || locks.some((phrase) => text.includes(phrase)),
+  };
+}
+
+// Serialized by the browser driver. Keep DOM helpers inside this function.
+function inspectSecurityDocument(args) {
+  const { attribute, wanted, enableLabels, disableLabels, target } = args;
+  const { CONTROLS, CHECKBOXES, ROWS, HEADINGS } = args.selectors;
+  for (const marked of document.querySelectorAll(`[${attribute}]`)) {
+    marked.removeAttribute(attribute);
+  }
+
+  const normalize = (value) =>
+    String(value || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+  const labelOf = (el) =>
+    normalize(
+      [el.innerText, el.getAttribute('aria-label'), el.value].join(' ')
+    );
+
+  // Retain rows GitHub adds even before this release knows their names.
+  for (const element of document.querySelectorAll(
+    'h3, h4, [data-security-heading], .ControlGroup-item-title'
+  )) {
+    const label = (element.innerText || element.textContent || '').trim();
+    const text = normalize(label);
+    const container = element.closest(ROWS);
+    if (
+      container &&
+      text &&
+      !wanted.some((entry) => entry.headings.includes(text))
+    ) {
+      wanted.push({
+        id: `page-${encodeURIComponent(text)}`,
+        label,
+        headings: [text],
+      });
+    }
+  }
+  const headings = [];
+
+  for (const element of document.querySelectorAll(HEADINGS)) {
+    const text = normalize(element.innerText || element.textContent);
+    const feature = wanted.find((entry) => entry.headings.includes(text));
+
+    if (feature) {
+      headings.push({ id: feature.id, element });
+    }
+  }
+
+  // The same wording matches a heading and every wrapper around it, so the
+  // innermost element wins: the wrappers are what would make a row look
+  // like it spans two features.
+  const innermost = headings.filter(
+    (heading) =>
+      !headings.some(
+        (other) =>
+          other !== heading &&
+          other.id === heading.id &&
+          heading.element.contains(other.element)
+      )
+  );
+
+  const controlIn = (container, labels) =>
+    [...container.querySelectorAll(CONTROLS)].find((control) =>
+      labels.includes(labelOf(control))
+    );
+  const rowOf = (element) => {
+    const explicit = element.closest(ROWS);
+    if (explicit) {
+      return explicit;
+    }
+    let node = element;
+
+    for (let step = 0; step < 6 && node; step += 1) {
+      if (
+        controlIn(node, enableLabels) ||
+        controlIn(node, disableLabels) ||
+        node.querySelector(CHECKBOXES)
+      ) {
+        return node;
+      }
+
+      node = node.parentElement;
+    }
+
+    return null;
+  };
+
+  const ambiguous = (row, id) =>
+    innermost.some((other) => other.id !== id && row.contains(other.element));
+
+  const rowFor = (id) => {
+    const heading = innermost.find((entry) => entry.id === id);
+
+    if (!heading) {
+      return { reason: 'no-heading' };
+    }
+
+    const row = rowOf(heading.element);
+
+    if (!row) {
+      return { reason: 'no-control' };
+    }
+
+    return ambiguous(row, id) ? { reason: 'ambiguous-row' } : { row };
+  };
+
+  const inspect = (feature) => {
+    const { row, reason } = rowFor(feature.id);
+
+    if (!row) {
+      return { id: feature.id, found: false, reason };
+    }
+
+    const disable = controlIn(row, disableLabels);
+    const enable = controlIn(row, enableLabels);
+    const checkbox = row.querySelector(CHECKBOXES);
+    const control = checkbox || disable || enable;
+    const text = normalize(
+      [
+        row.innerText || row.textContent,
+        ...[...row.querySelectorAll('span, p, [role="status"]')].map(
+          (node) => node.innerText || node.textContent
+        ),
+      ].join(' ')
+    );
+    return {
+      id: feature.id,
+      label: feature.label,
+      headings: feature.headings,
+      found: true,
+      checked: checkbox
+        ? typeof checkbox.checked === 'boolean'
+          ? checkbox.checked
+          : checkbox.hasAttribute('checked') ||
+            checkbox.getAttribute('aria-checked') === 'true' ||
+            checkbox.getAttribute('aria-pressed') === 'true'
+        : null,
+      disable: Boolean(disable),
+      enable: Boolean(enable),
+      statusText: text,
+      inactive:
+        !control ||
+        control.hasAttribute('disabled') ||
+        control.getAttribute('aria-disabled') === 'true',
+      text: (row.innerText || row.textContent || '').trim().slice(0, 300),
+    };
+  };
+
+  const markControl = () => {
+    const { row, reason } = rowFor(target.feature);
+
+    if (!row) {
+      return { found: false, reason };
+    }
+
+    const labels = target.action === 'enable' ? enableLabels : disableLabels;
+    const control = controlIn(row, labels) || row.querySelector(CHECKBOXES);
+
+    if (!control) {
+      return { found: false, reason: 'no-such-control' };
+    }
+
+    control.setAttribute(attribute, '1');
+    return {
+      found: true,
+      text: (control.innerText || '').trim().slice(0, 120),
+    };
+  };
+
+  return {
+    rows: wanted.map(inspect),
+    marked: target ? markControl() : null,
+  };
 }

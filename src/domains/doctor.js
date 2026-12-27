@@ -71,29 +71,7 @@ async function diagnose(context) {
   if (flags.json) {
     printJson(context, result);
   } else {
-    for (const entry of result.repositories) {
-      context.log.info(entry.repository);
-      for (const finding of entry.findings) {
-        context.log.info(
-          `  ${finding.setting}${finding.context ? ` ${finding.context}` : ''}: ${finding.current} -> ${finding.required}; ${finding.resolved ? 'fixed and verified' : finding.fixable ? 'fix available' : 'manual action required'}${finding.reason ? `; ${finding.reason}` : ''}${finding.error ? `; ${finding.error}` : ''}`
-        );
-        for (const evidence of finding.evidence) {
-          context.log.info(`    ${evidenceLine(evidence)}`);
-        }
-      }
-      for (const warning of entry.branchRules?.warnings ?? []) {
-        context.log.warn(`  ${warning}`);
-      }
-      for (const error of entry.errors) {
-        context.log.error(`  ${error.error ?? error.reason}`);
-      }
-      for (const run of entry.reruns) {
-        context.log.info(`  Run ${run.runId}: ${run.status}`);
-      }
-    }
-    context.log.info(
-      `${result.remaining} unresolved finding(s) or scan error(s).${result.dryRun ? ' Dry run: nothing was changed.' : ''}`
-    );
+    printReport(context, result);
   }
   return result.exitCode;
 }
@@ -118,3 +96,33 @@ export const doctorDomain = {
     },
   },
 };
+
+function printReport(context, result) {
+  for (const entry of result.repositories) {
+    context.log.info(entry.repository);
+    printFindings(context, entry);
+    for (const warning of entry.branchRules?.warnings ?? []) {
+      context.log.warn(`  ${warning}`);
+    }
+    for (const error of entry.errors) {
+      context.log.error(`  ${error.error ?? error.reason}`);
+    }
+    for (const run of entry.reruns) {
+      context.log.info(`  Run ${run.runId}: ${run.status}`);
+    }
+  }
+  context.log.info(
+    `${result.remaining} unresolved finding(s) or scan error(s).${result.dryRun ? ' Dry run: nothing was changed.' : ''}`
+  );
+}
+
+function printFindings(context, entry) {
+  for (const finding of entry.findings) {
+    context.log.info(
+      `  ${finding.setting}${finding.context ? ` ${finding.context}` : ''}: ${finding.current} -> ${finding.required}; ${finding.resolved ? 'fixed and verified' : finding.fixable ? 'fix available' : 'manual action required'}${finding.reason ? `; ${finding.reason}` : ''}${finding.error ? `; ${finding.error}` : ''}`
+    );
+    for (const evidence of finding.evidence) {
+      context.log.info(`    ${evidenceLine(evidence)}`);
+    }
+  }
+}

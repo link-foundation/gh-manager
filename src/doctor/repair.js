@@ -36,20 +36,7 @@ async function rerunCausalJobs(entry, repo, id, { runs, rest }) {
       throw new JobsUnavailableError(repo, id, 'ambiguous-causal-job', run);
     }
     const job = matching[0];
-    if (selected.sha && selected.sha !== run.head_sha) {
-      throw new JobsUnavailableError(repo, id, 'stale-causal-log', run);
-    }
-    if (selected.jobId !== job.id) {
-      const old = await runs.job(repo, selected.jobId);
-      if (!validJob(old, repo, run, selected.jobId) || old.name !== job.name) {
-        throw new JobsUnavailableError(
-          repo,
-          id,
-          'causal-job-provenance-mismatch',
-          run
-        );
-      }
-    }
+    await verifyCausalJob({ selected, job, run, runs, repo, id });
     if (job.conclusion === 'success') {
       continue;
     }
@@ -157,6 +144,23 @@ export async function repairRepository(
       await rerunCausalJobs(entry, repo, id, { runs, rest });
     } catch (error) {
       entry.errors.push({ runId: id, ...error.evidence, error: error.message });
+    }
+  }
+}
+
+async function verifyCausalJob({ selected, job, run, runs, repo, id }) {
+  if (selected.sha && selected.sha !== run.head_sha) {
+    throw new JobsUnavailableError(repo, id, 'stale-causal-log', run);
+  }
+  if (selected.jobId !== job.id) {
+    const old = await runs.job(repo, selected.jobId);
+    if (!validJob(old, repo, run, selected.jobId) || old.name !== job.name) {
+      throw new JobsUnavailableError(
+        repo,
+        id,
+        'causal-job-provenance-mismatch',
+        run
+      );
     }
   }
 }

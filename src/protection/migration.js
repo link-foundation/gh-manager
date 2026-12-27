@@ -50,12 +50,7 @@ async function collectPages(read) {
   let total;
   for (;;) {
     const page = await read(cursor);
-    if (
-      !Array.isArray(page?.nodes) ||
-      typeof page.pageInfo?.hasNextPage !== 'boolean'
-    ) {
-      throw verificationError('Incomplete classic protection inventory.');
-    }
+    validatePage(page);
     total ??= page.totalCount;
     if (
       page.totalCount !== total ||
@@ -584,4 +579,13 @@ export async function applyCleanup(manager, entry, replacement) {
     verified: true,
     ordinaryPushesAllowed: true,
   };
+}
+
+function validatePage(page) {
+  if (
+    !Array.isArray(page?.nodes) ||
+    typeof page.pageInfo?.hasNextPage !== 'boolean'
+  ) {
+    throw verificationError('Incomplete classic protection inventory.');
+  }
 }

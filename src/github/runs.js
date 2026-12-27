@@ -34,11 +34,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
       const path = workflow
         ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
         : `${base}/runs`;
-      const query = Object.fromEntries(
-        Object.entries({ branch, status, event }).filter(
-          ([, value]) => value !== undefined
-        )
-      );
+      const query = runFilters({ branch, status, event });
       log?.debug(`runs API: GET ${path}`);
       return pages(rest, path, 'workflow_runs', { query, limit });
     },
@@ -48,17 +44,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
       );
     },
     jobs(target, id, { attempt } = {}) {
-      if (
-        !Number.isSafeInteger(id) ||
-        id <= 0 ||
-        (attempt !== undefined &&
-          (!Number.isSafeInteger(attempt) || attempt <= 0))
-      ) {
-        throw new CliError(
-          'Supply positive run and attempt IDs.',
-          EXIT_CODES.USAGE
-        );
-      }
+      validateJobIds(id, attempt);
       return discoverJobs({
         rest,
         repo: repositoryTarget(target),
@@ -322,4 +308,23 @@ async function scanFailures(
     `${repos.length}/${repos.length} repositories complete; ${errors} repository error(s).`
   );
   return { findings, repos };
+}
+
+function validateJobIds(id, attempt) {
+  if (
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    (attempt !== undefined && (!Number.isSafeInteger(attempt) || attempt <= 0))
+  ) {
+    throw new CliError(
+      'Supply positive run and attempt IDs.',
+      EXIT_CODES.USAGE
+    );
+  }
+}
+
+function runFilters(filters) {
+  return Object.fromEntries(
+    Object.entries(filters).filter(([, value]) => value !== undefined)
+  );
 }

@@ -11,16 +11,13 @@ import { CliError, EXIT_CODES } from './exit-codes.js';
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 
 /**
- * Names used to decide whether a pattern is unbounded.
+ * Probe names for detecting unbounded patterns.
  *
- * A pattern is judged by what it matches rather than by how it is spelled,
- * because a list of known-broad spellings can always be written another way:
- * `*` was caught but `?*`, `**a*`, and the regular expression `.*.*` were not,
- * and each of those selects every package.
+ * Match probes catch equivalent spellings of broad patterns, including
+ * `*`, `?*`, `**a*` and the regular expression `.*.*`.
  *
  * The probes are deliberately unlike each other — different lengths, cases,
- * and characters — so matching all of them means matching by structure rather
- * than by coincidence.
+ * and characters — to reduce coincidental matches.
  */
 const PROBE_NAMES = [
   'a',

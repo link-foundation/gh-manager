@@ -201,14 +201,11 @@ class RulesetDrift {
   validateChecks(plan, desired, { files, runs }) {
     const blocked = new Set();
     plan.checkEvidence = {};
-    const produced = files ? workflowProducers(files) : null;
-    for (const error of produced?.errors ?? []) {
-      plan.warnings.push(error);
-    }
+    const produced = checkProducers(files, plan);
     for (const check of desired) {
-      const actions =
-        check.integration_id === undefined ||
-        check.integration_id === GITHUB_ACTIONS_APP_ID;
+      const actions = [undefined, GITHUB_ACTIONS_APP_ID].includes(
+        check.integration_id
+      );
       const observed = (runs ?? []).filter((run) => run.name === check.context);
       const evidence = observed.map((run) => ({
         kind: 'check-run',
@@ -426,8 +423,7 @@ class RulesetDrift {
     return { wanted, allowed };
   }
 
-  async plan(repo, document, { branch, rulesetId } = {}) {
-    const policy = scopedPolicy(document);
+  async branchPlan(repo, policy, branch) {
     const metadata = await this.api.send(repoPath(repo));
     const plan = {
       repository: metadata.full_name ?? `${repo.owner}/${repo.name}`,
@@ -455,6 +451,12 @@ class RulesetDrift {
       );
     }
     plan.headSha = head.commit.sha;
+    return { plan, metadata };
+  }
+
+  async plan(repo, document, { branch, rulesetId } = {}) {
+    const policy = scopedPolicy(document);
+    const { plan, metadata } = await this.branchPlan(repo, policy, branch);
     if (metadata.archived) {
       return this.finish(plan, {
         action: 'skipped',
@@ -508,7 +510,7 @@ class RulesetDrift {
         });
       }
     }
-    if (!wanted.length && (!target || target.enforcement === 'active')) {
+    if (!wanted.length && targetReady(target)) {
       return this.finish(plan, {
         action: 'no change',
         metadata,
@@ -537,10 +539,7 @@ class RulesetDrift {
   /** Mark findings the planned write resolves and summarize the plan. */
   finish(plan, { action, reason, metadata, evidence, policy }) {
     plan.action = action;
-    Object.defineProperty(plan, 'classic', {
-      value: evidence?.classic ?? null,
-      enumerable: false,
-    });
+    recordClassic(plan, evidence);
     if (reason) {
       plan.reason = reason;
     }
@@ -760,4 +759,23 @@ class RulesetDrift {
 /** Plan and apply scope-preserving required-check repairs. */
 export function createRulesetDrift(options) {
   return new RulesetDrift(options);
+}
+
+function checkProducers(files, plan) {
+  const produced = files ? workflowProducers(files) : null;
+  for (const error of produced?.errors ?? []) {
+    plan.warnings.push(error);
+  }
+  return produced;
+}
+
+function recordClassic(plan, evidence) {
+  Object.defineProperty(plan, 'classic', {
+    value: evidence?.classic ?? null,
+    enumerable: false,
+  });
+}
+
+function targetReady(target) {
+  return !target || target.enforcement === 'active';
 }

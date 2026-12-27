@@ -111,7 +111,7 @@ describe('createOrgSettingsCache', () => {
     expect(later.read('link-foundation')).toBe(null);
   });
 
-  it('treats an unreadable file as a miss rather than an error', () => {
+  it('treats an unreadable file as a cache miss', () => {
     // A hand-edited or truncated cache must never take a run down: the page is
     // still there to be read.
     const { cache, appDir } = cacheIn();
@@ -124,7 +124,7 @@ describe('createOrgSettingsCache', () => {
     expect(cache.read('link-foundation')).toBe(null);
   });
 
-  it('forgets an entry once the setting has been changed', () => {
+  it('invalidates an entry after a settings write', () => {
     const { cache } = cacheIn();
 
     cache.write('link-foundation', { public: false });

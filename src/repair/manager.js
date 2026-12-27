@@ -277,18 +277,9 @@ class RepairVerifier {
       input,
       expectedSha
     );
-    const noTrigger =
-      input.codeChanged && !prerequisites.dispatch && !input.newRunId;
-    if (prerequisites.missing.length || noTrigger) {
-      return {
-        ...location,
-        status: 'prerequisite',
-        success: false,
-        prerequisites: prerequisites.missing,
-        reason: noTrigger
-          ? 'new-revision-needs-workflow-dispatch-or-caller-started-run'
-          : 'workflow-job-permissions',
-      };
+    const blocked = unmetPrerequisites(input, prerequisites, location);
+    if (blocked) {
+      return blocked;
     }
     if (input.dryRun) {
       return {
@@ -393,10 +384,9 @@ class RepairVerifier {
     });
   }
 
-  async rerun({ repo, input, run, names, expectedSha, deadline }) {
+  async rerun({ repo, input, names, expectedSha, deadline }) {
     // Job reruns include normal dependents; never widen to every failed job.
     const attempts = [];
-    let current = run;
     for (const name of names) {
       const waiting = await this.waitFor(
         () => this.runs.get(repo, input.runId),
@@ -404,7 +394,7 @@ class RepairVerifier {
         deadline,
         input.interval
       );
-      current = waiting.result;
+      const current = waiting.result;
       if (!waiting.accepted) {
         return {
           status: 'timeout',
@@ -435,7 +425,7 @@ class RepairVerifier {
         );
       }
       const job = matching[0];
-      if (job?.conclusion === 'success') {
+      if (job.conclusion === 'success') {
         continue;
       }
       if (
@@ -452,19 +442,7 @@ class RepairVerifier {
         };
       }
       const before = await this.runs.get(repo, input.runId);
-      if (
-        before.status !== 'completed' ||
-        before.run_attempt !== current.run_attempt ||
-        before.head_sha !== expectedSha ||
-        (job.discovery && job.discovery.runAttempt !== current.run_attempt)
-      ) {
-        throw new JobsUnavailableError(
-          repo,
-          input.runId,
-          'run-changed-before-rerun',
-          before
-        );
-      }
+      verifyRerun({ before, current, expectedSha, job, repo, input });
       await this.rest.request(
         `${repoPath(repo)}/actions/jobs/${job.id}/rerun`,
         { method: 'POST' }
@@ -487,7 +465,6 @@ class RepairVerifier {
       ) {
         return { ...result, attempts };
       }
-      current = await this.runs.get(repo, input.runId);
     }
     return {
       ...(attempts.at(-1) ?? {
@@ -502,4 +479,36 @@ class RepairVerifier {
 
 export function createRepairVerifier(options = {}) {
   return new RepairVerifier(options);
+}
+
+function unmetPrerequisites(input, prerequisites, location) {
+  const noTrigger =
+    input.codeChanged && !prerequisites.dispatch && !input.newRunId;
+  if (prerequisites.missing.length || noTrigger) {
+    return {
+      ...location,
+      status: 'prerequisite',
+      success: false,
+      prerequisites: prerequisites.missing,
+      reason: noTrigger
+        ? 'new-revision-needs-workflow-dispatch-or-caller-started-run'
+        : 'workflow-job-permissions',
+    };
+  }
+}
+
+function verifyRerun({ before, current, expectedSha, job, repo, input }) {
+  if (
+    before.status !== 'completed' ||
+    before.run_attempt !== current.run_attempt ||
+    before.head_sha !== expectedSha ||
+    (job.discovery && job.discovery.runAttempt !== current.run_attempt)
+  ) {
+    throw new JobsUnavailableError(
+      repo,
+      input.runId,
+      'run-changed-before-rerun',
+      before
+    );
+  }
 }
