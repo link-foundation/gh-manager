@@ -48,7 +48,7 @@ path	base	template	proposed	comparison
 .github/workflows/npm-lock-audit.yml	-	b4b9b7eb1890	b4b9b7eb1890	identical
 .github/workflows/release.yml	538c008a94c4	6c7a2ec48b24	edfd56e9b566	adapted
 .github/workflows/rerun-unacquired.yml	-	7ff86b39290c	85b5cb845297	adapted
-.github/workflows/security.yml	6c0e4219af36	54aebcfd2de2	f1790efdde65	adapted
+.github/workflows/security.yml	6c0e4219af36	54aebcfd2de2	eac087872841	adapted
 .github/workflows/workflows.yml	2a4ae4e36075	559b2e58829b	f1b3391661d8	adapted
 .github/zizmor.yml	47d5c46cdb8b	a1c9c8aea4a4	ad9f4b3421c4	adapted
 .gitignore	47d18783a3d5	d6a4d9047490	47d18783a3d5	project-specific
@@ -693,7 +693,7 @@ tests/job-recovery-evidence.test.js	6bf9287ed06b	-	53005efdd681	local-only
 tests/job-recovery.test.js	aa8d9c861d55	-	91e1fc4b694f	local-only
 tests/land-via-pull-request.test.js	3b4b51db0f3c	104c9f1953aa	104c9f1953aa	identical
 tests/links-workflow.test.js	75c9ef32d005	d8391780b066	d8391780b066	identical
-tests/lint-changed-files.test.js	-	cd9476ed2e57	cd9476ed2e57	identical
+tests/lint-changed-files.test.js	-	cd9476ed2e57	abaf46396669	adapted
 tests/lint-changed-lines.test.js	952539c1fe41	-	952539c1fe41	local-only
 tests/log-availability.test.js	fddb80fd717b	-	fddb80fd717b	local-only
 tests/logging.test.js	8026daf382c7	-	8026daf382c7	local-only
@@ -765,8 +765,8 @@ tests/security-api.test.js	6639d50b0403	-	6639d50b0403	local-only
 tests/security-cli.test.js	5e2f82b4b501	-	5e2f82b4b501	local-only
 tests/security-extended.test.js	12207996680d	-	12207996680d	local-only
 tests/security-gateway.test.js	91cd027144c3	-	91cd027144c3	local-only
-tests/security-workflow.test.js	5566fc9c5485	1cd86af4dc0e	56fc27fd434f	adapted
-tests/setup-buildx-resilient.test.js	9505bb778088	077c5490acb4	3a0b1d488898	adapted
+tests/security-workflow.test.js	5566fc9c5485	1cd86af4dc0e	ac413f961033	adapted
+tests/setup-buildx-resilient.test.js	9505bb778088	077c5490acb4	dfce92422dd9	adapted
 tests/setup-npm.test.js	fb821ffe2a3b	2c61cd351e3c	2c61cd351e3c	identical
 tests/shared-secret-cleanup.test.js	d7768623c294	-	d7768623c294	local-only
 tests/simulate-fresh-merge.test.js	a3a6b61a69d5	e44b3c2ed9ef	e44b3c2ed9ef	identical
