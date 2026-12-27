@@ -136,14 +136,32 @@ export function classifyJobs(jobs, { gateJobs = GATE_JOBS } = {}) {
 /** Every job of one run attempt, following pagination. */
 export async function listJobs(request, { repository, runId, attempt }) {
   const jobs = [];
+  const ids = new Set();
+  let total;
   for (let page = 1; ; page++) {
     const body = await request(
       'GET',
       `/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`
     );
-    const batch = body?.jobs ?? [];
+    const batch = body?.jobs;
+    total ??= body?.total_count;
+    if (
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      body?.total_count !== total ||
+      !Array.isArray(batch) ||
+      batch.length !== Math.min(100, total - jobs.length)
+    ) {
+      throw new Error('Incomplete attempt job list');
+    }
+    for (const job of batch) {
+      if (!Number.isSafeInteger(job?.id) || ids.has(job.id)) {
+        throw new Error('Missing or duplicate attempt job ID');
+      }
+      ids.add(job.id);
+    }
     jobs.push(...batch);
-    if (batch.length < 100 || jobs.length >= (body.total_count ?? 0)) {
+    if (jobs.length === total) {
       return jobs;
     }
   }

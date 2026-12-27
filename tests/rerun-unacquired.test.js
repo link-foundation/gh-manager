@@ -22,7 +22,9 @@ const RUN = {
   event: 'push',
 };
 
+let nextJobId = 1;
 const job = (name, conclusion, ran = true) => ({
+  id: nextJobId++,
   name,
   conclusion,
   runner_name: ran ? 'GitHub Actions 12' : '',
@@ -143,6 +145,25 @@ describe('unacquired job detection', () => {
     });
   });
 
+  it('never retries on incomplete or duplicate attempt evidence', async () => {
+    for (const page of [
+      { jobs: [notAcquired] },
+      { total_count: 2, jobs: [notAcquired] },
+      { total_count: 2, jobs: [notAcquired, notAcquired] },
+    ]) {
+      const routes = runRoutes({ jobs: [] });
+      routes[
+        'GET /repos/owner/repo/actions/runs/100/attempts/1/jobs?per_page=100&page=1'
+      ] = page;
+      const { request, calls } = api(routes);
+      await assert.rejects(
+        rerunUnacquired({ request, repository: REPO, run: RUN }),
+        /attempt job/
+      );
+      expect(calls).not.toContain(RERUN);
+    }
+  });
+
   it('follows pagination of the jobs API', async () => {
     const page1 = Array.from({ length: 100 }, (_, i) =>
       job(`j${i}`, 'success')
@@ -175,6 +196,7 @@ describe('rerun of runs that never got a runner', () => {
     const setup = {
       ...notAcquired,
       name: 'setup',
+      id: nextJobId++,
       runner_name: null,
       annotations: [],
       check_run_url: 'https://api.github.com/repos/owner/repo/check-runs/43',
