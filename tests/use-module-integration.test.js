@@ -49,18 +49,20 @@ async function hasNetwork() {
   }
 }
 
+// Deno's node:test adapter counts a dynamic t.skip() as a pass. Register
+// offline runs as skipped from the outset on every supported runner.
+const skip =
+  process.platform === 'win32'
+    ? 'use-m imports bare Windows absolute paths'
+    : !(await hasNetwork()) && `${USE_M_URL} is unreachable`;
+
 test(
   'use-m exposes a callable $ from command-stream',
   {
     timeout: probeMs + loaderMs + 44000,
-    skip:
-      process.platform === 'win32' &&
-      'use-m imports bare Windows absolute paths',
+    skip,
   },
   async (t) => {
-    if (!(await hasNetwork())) {
-      return t.skip(`${USE_M_URL} is unreachable`);
-    }
     let commandStream;
     try {
       commandStream = await loadCommandStream();
