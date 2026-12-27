@@ -301,13 +301,18 @@ class ProtectionManager {
         EXIT_CODES.NO_MATCHES
       );
     }
-    let plan = { target, policy, inventory, repositories: [] };
+    const plan = { target, policy, inventory, repositories: [] };
     if (!target.org || options.perRepository) {
       return this.fallbackPlan(plan);
     }
+    return this.organizationPlan(plan, options);
+  }
+
+  async organizationPlan(plan, options) {
+    const { target, policy, inventory } = plan;
     try {
       const organization = await this.rulesetPlan({ org: target.org }, policy);
-      plan = {
+      return {
         ...plan,
         organization,
         repositories: inventory.map((repo) => ({
@@ -322,7 +327,6 @@ class ProtectionManager {
             : {}),
         })),
       };
-      return plan;
     } catch (error) {
       if (
         options.organizationOnly ||

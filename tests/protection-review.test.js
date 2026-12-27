@@ -358,7 +358,7 @@ it('reconciles missing acknowledgements without retrying a write or echoing cred
       let attempted = false;
       api.rest.send = async (path, options) => {
         if (attempted && ['unreadable', 'after'].includes(stage)) {
-          throw Error('readback unavailable');
+          throw Error('readback unavailable token=private-marker');
         }
         const result = await send(path, options);
         if (

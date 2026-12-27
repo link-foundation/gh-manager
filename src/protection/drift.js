@@ -630,10 +630,16 @@ class RulesetDrift {
         );
       }
     } else {
-      const now = await this.api.pages(base);
-      if (now.some((item) => item.name === plan.after.name)) {
+      const now = await this.api.rulesets({ repo: plan.repo });
+      if (
+        now.some(
+          (item) =>
+            item.name === plan.after.name ||
+            (item.target === 'branch' && rulesetContains(item, plan.after))
+        )
+      ) {
         throw new CliError(
-          `A ruleset named ${JSON.stringify(plan.after.name)} appeared after the plan was reviewed; rerun to review it.`
+          `A ruleset named ${JSON.stringify(plan.after.name)} or an equivalent policy appeared after the plan was reviewed; rerun to review it.`
         );
       }
     }
@@ -736,8 +742,14 @@ class RulesetDrift {
             : `${error.message} Fallback: edit ${plan.fallback.browser} or run ${plan.fallback.api}`,
       };
     }
-    const readBack = await this.readBack(plan, id, document);
-    await this.checkDefault(plan);
+    let readBack;
+    try {
+      readBack = await this.readBack(plan, id, document);
+      await this.checkDefault(plan);
+    } catch (error) {
+      error.rulesetWrite = plan.rulesetWrite;
+      throw error;
+    }
     for (const item of plan.findings) {
       item.resolved = item.fixable === true;
     }

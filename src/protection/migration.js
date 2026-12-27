@@ -547,7 +547,12 @@ export async function applyCleanup(manager, entry, replacement) {
         attempt.outcome = 'rejected';
         throw error;
       }
-      const current = await inventory(api, entry.repo).catch(() => null);
+      api.log?.debug(
+        `Reconciling classic deletion ${id} in ${entry.repository}.`
+      );
+      const current = await api
+        .reconcile((reader) => inventory(reader, entry.repo))
+        .catch(() => null);
       if (
         current?.repositoryId === entry.backup.repositoryId &&
         !current.classic.some((rule) => rule.id === id)

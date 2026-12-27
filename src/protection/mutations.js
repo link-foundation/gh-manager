@@ -16,6 +16,19 @@ export function denied(error) {
   );
 }
 
+function checkAcknowledgement(saved, entry, scope, id) {
+  if (
+    !Number.isSafeInteger(saved?.id) ||
+    saved.id <= 0 ||
+    (saved.name !== undefined && saved.name !== entry.after.name) ||
+    (saved.target !== undefined && saved.target !== entry.after.target) ||
+    (saved.source !== undefined && !ownedBy(saved, scope)) ||
+    (id !== undefined && saved.id !== id)
+  ) {
+    throw new CliError('Invalid ruleset acknowledgement.');
+  }
+}
+
 // An acknowledgement may be lost after a successful write. Only a unique,
 // exact match owned by this scope can establish the intended state again.
 export async function saveRuleset(api, entry, scope, id) {
@@ -26,13 +39,7 @@ export async function saveRuleset(api, entry, scope, id) {
   entry.rulesetWrite = attempt;
   try {
     const saved = await api.send(target, { method, body: entry.after });
-    if (
-      !Number.isSafeInteger(saved?.id) ||
-      saved.id <= 0 ||
-      (id !== undefined && saved.id !== id)
-    ) {
-      throw new CliError('Invalid ruleset acknowledgement.');
-    }
+    checkAcknowledgement(saved, entry, scope, id);
     attempt.id = saved.id;
     attempt.outcome = 'acknowledged';
   } catch (error) {
@@ -40,7 +47,12 @@ export async function saveRuleset(api, entry, scope, id) {
       attempt.outcome = 'rejected';
       throw error;
     }
-    const current = await api.rulesets(scope).catch(() => []);
+    const current = await api
+      .reconcile((reader) => reader.rulesets(scope))
+      .catch(() => []);
+    api.log?.debug(
+      `Reconciling ${method} ${target} after missing or invalid acknowledgement.`
+    );
     const matches = current.filter(
       (rule) =>
         (id === undefined || rule.id === id) &&

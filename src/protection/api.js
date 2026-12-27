@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { redactLine } from '../github/discovery.js';
 import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
@@ -23,7 +24,7 @@ export class ProtectionApiError extends CliError {
       !limited &&
       org &&
       [403, 422].includes(response.status) &&
-      /upgrade|GitHub Team|not available.*plan/i.test(detail);
+      /upgrade|GitHub Team|\bplan\b/i.test(detail);
     const scopeFailure =
       !limited && !capability && [401, 403, 404].includes(response.status);
     const hint = limited
@@ -83,7 +84,23 @@ export class ProtectionApi {
     const timeout = this.verificationTimeout;
     // Zero means a single immediate read, still bounded if the adapter stalls.
     return bounded(this.signal, timeout || 50, description, (signal) =>
-      confirmUntil({ read: () => read(signal), accept, timeout, description })
+      confirmUntil({
+        read: () => read(signal),
+        accept,
+        timeout,
+        description,
+        sleep: (ms) => sleep(ms, undefined, { signal }),
+      })
+    );
+  }
+
+  // One deadline covers all pages and details of a reconciliation.
+  reconcile(read) {
+    return bounded(
+      this.signal,
+      this.requestTimeout,
+      'mutation reconciliation',
+      (signal) => read(new ProtectionApi({ ...this, signal }))
     );
   }
 
@@ -100,7 +117,13 @@ export class ProtectionApi {
       this.requestTimeout,
       path,
       (signal) => this.rest.send(path, { ...options, signal })
-    );
+    ).catch((error) => {
+      if (error instanceof CliError) {
+        throw error;
+      }
+      // Arbitrary adapter errors can contain credentials or whole requests.
+      throw new CliError(`GitHub transport failed for ${path}.`);
+    });
     if (allowNotFound && response.status === 404) {
       return null;
     }
@@ -131,6 +154,7 @@ export class ProtectionApi {
     const result = [];
     const seen = new Set();
     const fullPages = new Set();
+    const repositories = new Set();
     for (let page = 1; ; page++) {
       const batch = await this.send(
         `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
@@ -147,6 +171,15 @@ export class ProtectionApi {
         fullPages.add(key);
       }
       for (const item of batch) {
+        if (item.full_name) {
+          const name = item.full_name.toLowerCase();
+          if (repositories.has(name)) {
+            throw new CliError(
+              `Duplicate repository in GitHub list for ${path}.`
+            );
+          }
+          repositories.add(name);
+        }
         const key = item.id ?? item.full_name ?? item.name;
         if (key !== undefined && seen.has(key)) {
           throw new CliError(`Duplicate identity in GitHub list for ${path}.`);

@@ -269,7 +269,7 @@ function showResult(context, result) {
   }
   return (
     result.organization?.exitCode ??
-    result.repositories.find((entry) => entry.action === 'failed')?.exitCode ??
+    result.repositories.find((entry) => entry.exitCode)?.exitCode ??
     EXIT_CODES.SUCCESS
   );
 }
@@ -381,6 +381,7 @@ async function protectManaged(
       target,
       action: 'failed',
       reason: error.message,
+      ...(error.rulesetWrite && { rulesetWrite: error.rulesetWrite }),
       exitCode,
     });
     return exitCode;
