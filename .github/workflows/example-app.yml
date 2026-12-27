@@ -3,7 +3,7 @@ name: Example app
 on:
   pull_request:
     types: [synchronize, ready_for_review]
-    paths:
+    paths: &app-paths
       - 'examples/universal-app/**'
       - 'src/**'
       - 'package.json'
@@ -33,33 +33,7 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'examples/universal-app/**'
-      - 'src/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/update-preview-images.mjs'
-      - 'scripts/check-changesets.mjs'
-      - 'scripts/js-paths.mjs'
-      - 'scripts/package-info.mjs'
-      - '.github/workflows/preview-images.yml'
-      - 'scripts/setup-preview-gh.sh'
-      - 'scripts/run-with-budget-warning.sh'
-      - 'scripts/check-preview-tools.sh'
-      - 'scripts/push-main-with-rebase-retry.mjs'
-      - 'scripts/push-failure-classifier.mjs'
-      - 'scripts/land-via-pull-request.mjs'
-      - 'scripts/run-command.mjs'
-      - 'scripts/release-metadata.mjs'
-      - 'scripts/github-actions-log.mjs'
-      - 'scripts/check-pages.sh'
-      - 'scripts/check-desktop-compat.mjs'
-      - 'scripts/deploy-pages.mjs'
-      - 'scripts/github-api.mjs'
-      - '.github/workflows/example-app.yml'
-      - '.github/actions/artifact-transport/**'
-      - 'scripts/artifact-transport.mjs'
-      - 'scripts/artifact-files.mjs'
+    paths: *app-paths
   workflow_dispatch:
 
 permissions:
@@ -348,23 +322,22 @@ jobs:
     defaults:
       run:
         shell: bash
+    outputs:
+      pending: ${{ steps.changesets.outputs.has_changesets }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Install pinned GitHub CLI
-        run: bash scripts/run-with-budget-warning.sh 120 "Pinned GitHub CLI setup" bash scripts/setup-preview-gh.sh
-      - name: Check preview container tools
-        run: bash scripts/check-preview-tools.sh
-
       - name: Check whether release will regenerate previews
         id: changesets
         if: github.event_name == 'push'
         run: node scripts/check-changesets.mjs
-    outputs:
-      pending: ${{ steps.changesets.outputs.has_changesets }}
+      - name: Install pinned GitHub CLI
+        run: bash scripts/run-with-budget-warning.sh 120 "Pinned GitHub CLI setup" bash scripts/setup-preview-gh.sh
+      - name: Check preview container tools
+        run: bash scripts/check-preview-tools.sh
 
   # Pending changesets reserve the validated SHA. The release workflow calls
   # the same writer after publication, including on a fresh recovery dispatch.

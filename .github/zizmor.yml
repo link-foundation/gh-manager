@@ -26,6 +26,7 @@ rules:
     ignore:
       - release.yml
       - example-app.yml
+      - preview-images.yml
       - action.yml
       - links.yml
       - security.yml

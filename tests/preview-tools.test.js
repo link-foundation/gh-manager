@@ -124,6 +124,9 @@ curl() { printf 'invalid archive' > "\${@: -1}"; }\ntar() { echo 'unexpected ext
 describe('preview helper-only changes', () => {
   for (const event of ['pull_request', 'push']) {
     it(`runs ${event} checks for all transitive writer helpers`, () => {
+      expect(workflow.on[event].paths).toContain(
+        '.github/workflows/preview-images.yml'
+      );
       const expected = [
         'setup-preview-gh.sh',
         'check-preview-tools.sh',
