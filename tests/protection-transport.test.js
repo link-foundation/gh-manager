@@ -96,13 +96,12 @@ it('stops a cancelled bulk operation before a second write', async () => {
     ...api,
     signal: controller.signal,
   });
-  await assert.rejects(
-    manager.protect(
-      { org: 'acme' },
-      { perRepository: true, confirm: () => true }
-    ),
-    /cancelled/
+  const result = await manager.protect(
+    { org: 'acme' },
+    { perRepository: true, confirm: () => true }
   );
+  assert.equal(result.repositories[0].rulesetWrite.outcome, 'unknown');
+  assert.equal(result.repositories[1].action, 'skipped');
   assert.equal(api.calls.filter((call) => call.method === 'POST').length, 1);
 });
 

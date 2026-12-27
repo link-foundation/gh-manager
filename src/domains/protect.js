@@ -86,6 +86,27 @@ function showPlan(context, plan) {
         `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
       );
     }
+    for (const candidate of entry.candidates ?? []) {
+      show(
+        `    ${candidate.branch} (${candidate.live ? 'live' : 'stale'}) ${candidate.id} would lose ${candidate.loss.join(', ')}.`
+      );
+    }
+    if (entry.backup) {
+      const retained = entry.backup.classic.filter((rule) =>
+        entry.retainedIds.includes(rule.id)
+      );
+      show(
+        `    Retained classic rules: ${retained.map((rule) => `${rule.pattern} (${rule.id})`).join(', ') || 'none'}.`
+      );
+      show(
+        `    Other rulesets: ${
+          entry.backup.rulesets
+            .filter((rule) => rule.id !== entry.id)
+            .map((rule) => `${rule.name} (#${rule.id})`)
+            .join(', ') || 'none'
+        }.`
+      );
+    }
     if (entry.branches) {
       show(`    ${entry.limitation}`);
       for (const branch of entry.branches) {
@@ -213,6 +234,9 @@ async function protectScoped(context, target, document) {
 }
 
 function showEntry(context, entry) {
+  for (const warning of entry.warnings ?? []) {
+    context.log.warn(warning);
+  }
   const show = entry.action === 'failed' ? context.log.error : context.log.info;
   show(
     `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
@@ -224,6 +248,11 @@ function showResult(context, result) {
     printJson(context, result);
   } else if (result.organization?.action === 'failed') {
     context.log.error(result.organization.reason);
+    for (const entry of result.repositories.filter(
+      (item) => item.action === 'failed'
+    )) {
+      showEntry(context, entry);
+    }
   } else if (result.dryRun) {
     context.log.info('Dry run: nothing was changed.');
   } else {
@@ -254,6 +283,12 @@ async function protect(context) {
   const defaultBranch =
     context.flags.defaultBranch || organizationHistory(target, document);
   const { cleanupClassic, plan: planPath } = context.flags;
+  if (context.flags.includeLiveBranches && !cleanupClassic) {
+    throw new CliError(
+      '--include-live-branches requires --cleanup-classic.',
+      EXIT_CODES.USAGE
+    );
+  }
   if (cleanupClassic && !defaultBranch) {
     throw new CliError(
       '--cleanup-classic requires --default-branch.',
@@ -310,6 +345,7 @@ async function protectManaged(
     organizationOnly,
     perRepository,
     cleanupClassic,
+    includeLiveBranches: context.flags.includeLiveBranches,
     savedPlan: planPath
       ? await readJson(planPath, 'reviewed cleanup backup')
       : undefined,
@@ -352,8 +388,8 @@ export const protectDomain = {
     'gh-manager protect <owner>/<repo> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> --default-branch [--organization-only | --per-repository]',
-    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --dry-run --json > backup.json',
-    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --plan reviewed.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic [--include-live-branches] --dry-run --json > backup.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic [--include-live-branches] --plan reviewed.json',
     'gh-manager protect --user <login> [--dry-run] [--yes]',
     'gh-manager protect <owner>/<repo> --name protection --rule pull_request',
     'gh-manager protect <owner>/<repo> --from rules.json',

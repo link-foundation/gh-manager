@@ -215,7 +215,12 @@ export function dynamicProtection(existing, org) {
     sameValue(existing.bypass_actors, []) &&
     historyOnly(existing.rules) &&
     (!org || existing.conditions?.repository_name) &&
-    defaultConditions(existing.conditions, org)
+    defaultConditions(
+      !org && existing.source_type !== 'Repository'
+        ? { ref_name: existing.conditions?.ref_name }
+        : existing.conditions,
+      org
+    )
   );
 }
 

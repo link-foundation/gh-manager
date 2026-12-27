@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
 import { createRepoManager } from '../github/repos.js';
+import { saveRuleset } from './mutations.js';
 import { ProtectionApi } from './api.js';
 import { sameValue } from './policy.js';
 import {
@@ -636,17 +637,7 @@ class RulesetDrift {
         );
       }
     }
-    const saved = await this.api.send(
-      plan.action === 'update' ? `${base}/${plan.ruleset.id}` : base,
-      { method: plan.action === 'update' ? 'PUT' : 'POST', body: plan.after }
-    );
-    if (!Number.isInteger(saved?.id)) {
-      throw new CliError(
-        'GitHub did not return a ruleset ID.',
-        EXIT_CODES.VERIFICATION_FAILED
-      );
-    }
-    return saved.id;
+    return saveRuleset(this.api, plan, { repo: plan.repo }, plan.ruleset?.id);
   }
 
   async readBack(plan, id, document) {
@@ -717,7 +708,9 @@ class RulesetDrift {
         reason: `Repository Administration permission is required. Apply the reviewed body in ${plan.fallback.browser} or with: ${plan.fallback.api}`,
       };
     }
+    const classic = globalThis.structuredClone(plan.classic);
     plan = globalThis.structuredClone(plan);
+    Object.defineProperty(plan, 'classic', { value: classic });
     document = globalThis.structuredClone(document);
     if (!confirm || !(await confirm(globalThis.structuredClone(plan)))) {
       throw new CliError(
@@ -729,7 +722,7 @@ class RulesetDrift {
     try {
       id = await this.write(plan);
     } catch (error) {
-      if (error.status === undefined) {
+      if (error.status === undefined && !plan.rulesetWrite) {
         throw error;
       }
       return {
@@ -737,7 +730,10 @@ class RulesetDrift {
         action: 'failed',
         changed: false,
         exitCode: error.exitCode ?? EXIT_CODES.FAILURE,
-        reason: `${error.message} Fallback: edit ${plan.fallback.browser} or run ${plan.fallback.api}`,
+        reason:
+          error.exitCode !== EXIT_CODES.AUTH
+            ? error.message
+            : `${error.message} Fallback: edit ${plan.fallback.browser} or run ${plan.fallback.api}`,
       };
     }
     const readBack = await this.readBack(plan, id, document);

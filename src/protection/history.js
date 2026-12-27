@@ -28,14 +28,26 @@ export async function defaultRef(api, repo) {
     `
     query DefaultProtection($owner:String!, $name:String!) {
       repository(owner:$owner, name:$name) {
-        defaultBranchRef { name branchProtectionRule { ${classicFields} } }
+        id isArchived defaultBranchRef { name branchProtectionRule { ${classicFields} } }
       }
     }`,
     repo
   );
   const ref = data.repository?.defaultBranchRef;
-  if (ref === null || (ref?.name && 'branchProtectionRule' in ref)) {
-    return ref;
+  if (ref === null) {
+    return null;
+  }
+  if (
+    ref?.name &&
+    data.repository.isArchived !== true &&
+    (ref.branchProtectionRule === null ||
+      (ref.branchProtectionRule?.id &&
+        ref.branchProtectionRule.pattern &&
+        pushRestrictions.every(
+          (key) => typeof ref.branchProtectionRule[key] === 'boolean'
+        )))
+  ) {
+    return { ...ref, repositoryId: data.repository.id };
   }
   throw verificationError('Cannot read default branch and classic protection.');
 }
@@ -73,7 +85,7 @@ export async function verifyHistory(manager, entry, replacement, ref) {
   }
   const other =
     branch === 'gh-manager-probe' ? 'gh-manager-other' : 'gh-manager-probe';
-  await manager.api.verify(
+  const sample = await manager.api.verify(
     (signal) => manager.api.pages(`${base}/${other}`, signal),
     (items) =>
       !items.some(
@@ -81,7 +93,29 @@ export async function verifyHistory(manager, entry, replacement, ref) {
       ),
     `that ruleset ${replacement.id} excludes non-default ref ${other}`
   );
+  const remainingRulesets = [];
+  for (const rule of sample.filter(activeRule)) {
+    const known = (entry.backup?.rulesets ?? entry.rulesets ?? []).find(
+      (item) => item.id === rule.ruleset_id
+    );
+    remainingRulesets.push({
+      id: rule.ruleset_id,
+      type: rule.type,
+      source: rule.ruleset_source ?? known?.source,
+      sourceType: rule.ruleset_source_type ?? known?.source_type,
+      name: known?.name,
+    });
+  }
   return {
+    ...(remainingRulesets.length
+      ? {
+          remainingRulesets,
+          aggregateCoverage: 'partial',
+          warnings: [
+            `Other active rules still cover ${other}: ${remainingRulesets.map((rule) => `${rule.source ?? 'ruleset'} #${rule.id} ${rule.type}`).join(', ')}.`,
+          ],
+        }
+      : {}),
     verifiedBranch: branch,
     excludedBranchSample: other,
     branchVerification:
