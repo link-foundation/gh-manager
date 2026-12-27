@@ -163,6 +163,24 @@ describe('CI audit regressions', () => {
   });
 });
 
+function checkSyntax(files) {
+  const root = mkdtempSync(join(tmpdir(), 'ci-syntax-'));
+  try {
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), source);
+    }
+    assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
+    return spawnSync('bash', [resolve('scripts/check-mjs-syntax.sh')], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 describe('JavaScript syntax gate', () => {
   for (const files of [
     { 'src/index.js': 'const broken = ;' },
@@ -174,26 +192,8 @@ describe('JavaScript syntax gate', () => {
     itUnless(sandboxed || noPosixShell)(
       `syntax gate rejects incomplete evidence: ${Object.keys(files).join(', ') || 'empty repository'}`,
       () => {
-        const root = mkdtempSync(join(tmpdir(), 'ci-syntax-'));
-        try {
-          assert.equal(
-            spawnSync('git', ['init', '-q'], { cwd: root }).status,
-            0
-          );
-          for (const [file, source] of Object.entries(files)) {
-            mkdirSync(dirname(join(root, file)), { recursive: true });
-            writeFileSync(join(root, file), source);
-          }
-          assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
-          const result = spawnSync(
-            'bash',
-            [resolve('scripts/check-mjs-syntax.sh')],
-            { cwd: root, encoding: 'utf8' }
-          );
-          assert.notEqual(result.status, 0, result.stdout + result.stderr);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
+        const result = checkSyntax(files);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
       }
     );
   }
@@ -201,27 +201,13 @@ describe('JavaScript syntax gate', () => {
   itUnless(sandboxed || noPosixShell)(
     'syntax gate accepts valid nested shipped code',
     () => {
-      const root = mkdtempSync(join(tmpdir(), 'ci-syntax-valid-'));
-      try {
-        assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
-        mkdirSync(join(root, 'examples/app/src'), { recursive: true });
-        writeFileSync(
-          join(root, 'examples/app/src/index.mjs'),
-          'export const ready = true;'
-        );
-        writeFileSync(join(root, 'cjs.js'), 'module.exports = {};');
-        writeFileSync(join(root, 'esm.js'), 'export const ok = true;');
-        assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
-        const result = spawnSync(
-          'bash',
-          [resolve('scripts/check-mjs-syntax.sh')],
-          { cwd: root, encoding: 'utf8' }
-        );
-        assert.equal(result.status, 0, result.stdout + result.stderr);
-        assert.match(result.stdout, /3 file\(s\), 0 failure\(s\)/);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      const result = checkSyntax({
+        'examples/app/src/index.mjs': 'export const ready = true;',
+        'cjs.js': 'module.exports = {};',
+        'esm.js': 'export const ok = true;',
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /3 file\(s\), 0 failure\(s\)/);
     }
   );
 });
