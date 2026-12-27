@@ -749,6 +749,7 @@ class RulesetDrift {
       };
     }
     const readBack = await this.readBack(plan, id, document);
+    await this.checkDefault(plan);
     for (const item of plan.findings) {
       item.resolved = item.fixable === true;
     }
