@@ -57,7 +57,7 @@ jobs:
       - name: Install pinned GitHub CLI
         run: bash scripts/run-with-budget-warning.sh 120 "Pinned GitHub CLI setup" bash scripts/setup-preview-gh.sh
 
-      - name: Check preview container tools
+      - name: Verify writer tools before installing dependencies
         run: bash scripts/check-preview-tools.sh
 
       - name: Install example app dependencies
@@ -116,7 +116,7 @@ jobs:
             git status --porcelain
             exit 0
           fi
-          # Screenshot-only pushes do not match this workflow's path filter.
+          # Screenshot-only pushes do not match the Example app path filter.
           # Do not add [skip ci]: a fallback PR needs its required checks.
           git commit -m "chore(preview): regenerate example-app preview images"
           if ! node scripts/push-main-with-rebase-retry.mjs origin main --label preview-images --defer-for-changesets true; then
