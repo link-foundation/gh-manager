@@ -128,7 +128,7 @@ describe('CI timeout policy', () => {
     expect(packageJson.scripts.test).toBe(
       'node --test --test-timeout=30000 tests/*.test.js'
     );
-    expect(releaseWorkflow).toContain('bun test --timeout 30000');
+    expect(releaseWorkflow).toContain('bun test --timeout 30000 --parallel=2');
   });
 
   it('documents that the Bun flag bounds a test and not the suite', () => {

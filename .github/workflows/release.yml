@@ -396,8 +396,9 @@ jobs:
         # --test-timeout budget while leaving headroom for cold runners.
         # It is a per-test bound and does not bound the suite: 25 tests of
         # 29s each pass every per-test check. The suite budget below is
-        # what bounds the whole run.
-        run: bash scripts/run-with-budget-warning.sh 300 "Bun test suite" bun test --timeout 30000
+        # what bounds the whole run. Two isolated file workers overlap
+        # subprocess and retry fixtures without racing tests within a file.
+        run: bash scripts/run-with-budget-warning.sh 300 "Bun test suite" bun test --timeout 30000 --parallel=2
 
       - name: Setup Deno
         if: matrix.runtime == 'deno'
@@ -406,16 +407,16 @@ jobs:
           deno-version: v2.x
 
       # Deno uses npm ci's audited module tree in manual mode. --no-run executes no test assertions,
-      # so the 160s suite budget below still measures every acceptance test.
+      # so the 220s suite budget below still measures every acceptance test.
       - name: Prepare Deno test dependencies
         if: matrix.runtime == 'deno'
         shell: bash
-        run: bash scripts/run-with-budget-warning.sh 120 "Deno dependency preparation" deno test -A --parallel --no-run --frozen
+        run: bash scripts/run-with-budget-warning.sh 60 "Deno dependency preparation" deno test -A --parallel --no-run --frozen
 
       - name: Run tests (Deno)
         if: matrix.runtime == 'deno'
         shell: bash
-        run: bash scripts/run-with-budget-warning.sh 160 "Deno test suite" deno test -A --parallel --frozen
+        run: bash scripts/run-with-budget-warning.sh 220 "Deno test suite" deno test -A --parallel --frozen
 
       - name: Save root npm cache
         if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && matrix.runtime == 'node' && steps.root-cache.outputs.hit != 'true'
