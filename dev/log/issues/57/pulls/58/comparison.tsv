@@ -25,7 +25,7 @@ path	base	template	proposed	comparison
 .changeset/transient-links-bun-pin.md	-	abd6991ee5a1	-	template-only
 .changeset/verify-pipeline-evidence.md	-	0c97020c6fa6	-	template-only
 .changeset/whole-file-ci-budgets.md	-	8f1ca5f80fcb	-	template-only
-.gitattributes	-	9aea61732aff	-	template-only
+.gitattributes	-	9aea61732aff	9aea61732aff	identical
 .github/actions/artifact-transport/README.md	-	5601c59469b1	5601c59469b1	identical
 .github/actions/artifact-transport/action.yml	-	ba9ee3a31b65	ba9ee3a31b65	identical
 .github/actions/artifact-transport/extract.mjs	-	0005a511b93a	0005a511b93a	identical
@@ -46,7 +46,7 @@ path	base	template	proposed	comparison
 .github/workflows/javascript-first-gate.yml	-	b8b8ed2943a6	-	template-only
 .github/workflows/links.yml	5ff315d0837b	1911679045fb	8fff5b9c2542	adapted
 .github/workflows/npm-lock-audit.yml	-	b4b9b7eb1890	b4b9b7eb1890	identical
-.github/workflows/release.yml	538c008a94c4	6c7a2ec48b24	768fbb051755	adapted
+.github/workflows/release.yml	538c008a94c4	6c7a2ec48b24	edfd56e9b566	adapted
 .github/workflows/rerun-unacquired.yml	-	7ff86b39290c	85b5cb845297	adapted
 .github/workflows/security.yml	6c0e4219af36	54aebcfd2de2	f1790efdde65	adapted
 .github/workflows/workflows.yml	2a4ae4e36075	559b2e58829b	f1b3391661d8	adapted
@@ -67,10 +67,10 @@ README.md	70ca726b132d	2bde01540b87	9910760b55e4	adapted
 bin/example-package-name.js	-	9edc8df84a06	-	template-only
 bin/gh-manager.js	e56054f4ee28	-	e56054f4ee28	local-only
 bunfig.toml	ee9088076ce8	4f929f20712c	ee9088076ce8	project-specific
-deno.json	2617bdad4886	115c1b9b64e4	2b699a48203e	adapted
+deno.json	2617bdad4886	115c1b9b64e4	1b2b57a33952	adapted
 deno.lock	d7e2f8e4c11d	fc6a712e77aa	c0a447b83055	adapted
 docs/BEST-PRACTICES.md	2a8c034379dc	53c78e52b8aa	2a8c034379dc	project-specific
-docs/CI-TIMEOUT-BUDGETS.md	45f09926a679	f2762194a841	f2762194a841	identical
+docs/CI-TIMEOUT-BUDGETS.md	45f09926a679	f2762194a841	226adeae29e3	adapted
 docs/CONTRIBUTING.md	e0ad0d239307	79a8ac2bd682	e0ad0d239307	project-specific
 docs/ISSUE-199-RELEASE-ANALYSIS.md	-	f89b7b90b0a4	-	template-only
 docs/ISSUE-203-ANALYSIS.md	-	076a6faa772f	-	template-only
@@ -415,6 +415,7 @@ experiments/issue-31-types.mts	e819f183ebdf	-	e819f183ebdf	local-only
 experiments/issue-33-plan.md	0eae9298bfed	-	0eae9298bfed	local-only
 experiments/issue-33-types.mts	9d986da5b3df	-	9d986da5b3df	local-only
 experiments/linkedom-dom-support.mjs	49b21b394493	-	49b21b394493	local-only
+experiments/release-api-fixture.mjs	-	-	ec4df5ecb8b7	local-only
 experiments/release-notes-fixture.mjs	-	207e3308ae36	-	template-only
 experiments/release-versioning.mjs	7ef488ff9526	-	7c7729ee4d02	local-only
 experiments/security-browser-probe.js	40a82ca877cc	-	40a82ca877cc	local-only
@@ -430,6 +431,7 @@ experiments/test-format-patch-changes.mjs	1e65103d4ac3	38b0e4688533	38b0e4688533
 experiments/test-issue75-buildx-mirror-fallback.sh	eeea3d28d317	938af0db68fc	84d6176ea74a	adapted
 experiments/trace-changeset-fixture.cjs	-	e03f113d55fd	-	template-only
 experiments/use-m-cdn-unreachable.mjs	f4c535f5a3f4	24cb1d679779	f4c535f5a3f4	project-specific
+experiments/use-module-integration.mjs	-	-	de4a1ce1fb46	local-only
 package-lock.json	429c5c8a8214	e9d69b7e5b19	0ee48a327e96	adapted
 package.json	6eba5ab380cb	cf9bb92812e6	8d3c6b7d4d56	adapted
 scripts/artifact-files.mjs	-	a28fa87fe9fe	a28fa87fe9fe	identical
@@ -500,7 +502,7 @@ scripts/recheck-broken-links.mjs	-	eb12af567457	eb12af567457	identical
 scripts/release-metadata.mjs	-	927d3a605bcb	927d3a605bcb	identical
 scripts/release-naming.mjs	50cbac339b5c	50cbac339b5c	50cbac339b5c	identical
 scripts/release-publication.mjs	-	cdbfb2efd881	cdbfb2efd881	identical
-scripts/rerun-unacquired.mjs	-	beb63ce32735	abbac5b51fb9	adapted
+scripts/rerun-unacquired.mjs	-	beb63ce32735	e6a0609abfe7	adapted
 scripts/retry-install.sh	-	0ba40ade618b	0ba40ade618b	identical
 scripts/run-command.mjs	87ccd796ddb6	4fac0033e700	4fac0033e700	identical
 scripts/run-with-budget-warning.sh	f3ff425607c3	97c351b000ef	97c351b000ef	identical
@@ -619,7 +621,7 @@ tests/check-release-needed.test.js	-	2e947589359f	2e947589359f	identical
 tests/check-staged-formatting.test.js	-	f61a1c128443	f61a1c128443	identical
 tests/check-web-archive.test.js	ea9f46452fd1	5179de2b7d1e	5179de2b7d1e	identical
 tests/checkout-credentials.test.js	-	ddf955c8ba0d	ddf955c8ba0d	identical
-tests/ci-audit-regressions.test.js	-	1a15d9422a36	-	template-only
+tests/ci-audit-regressions.test.js	-	1a15d9422a36	fa5c857e14c4	adapted
 tests/ci-issue-299.test.js	-	0883d567bba4	-	template-only
 tests/ci-tiers.test.js	-	-	31e01dedfdd3	local-only
 tests/ci-timeouts.test.js	30783fb482fc	c5196e088eb7	c5196e088eb7	identical
@@ -627,7 +629,7 @@ tests/ci-workflow-policy.test.js	-	d1b7fd9bbd3a	d1b7fd9bbd3a	identical
 tests/cli-args.test.js	7a9061d396a6	-	7a9061d396a6	local-only
 tests/cli.test.js	b78bbcc4fd13	-	b78bbcc4fd13	local-only
 tests/codeql-results.test.js	-	c4090ee5f6e5	c4090ee5f6e5	identical
-tests/commit-message.test.js	-	23c703e758d4	-	template-only
+tests/commit-message.test.js	-	23c703e758d4	23c703e758d4	identical
 tests/compressed-secrets.test.js	-	6ba87b6c09ec	6ba87b6c09ec	identical
 tests/config.test.js	4bdb39b28911	-	4bdb39b28911	local-only
 tests/container-jobs.test.js	-	829660ec0fe4	-	template-only
@@ -636,7 +638,8 @@ tests/debug-print.test.js	ec11dc8b0d85	ec11dc8b0d85	ec11dc8b0d85	identical
 tests/dependency-graph.test.js	-	82ae940b49c6	82ae940b49c6	identical
 tests/deploy-pages.test.js	-	f99cb3f82c47	f99cb3f82c47	identical
 tests/deprecated-packages.test.js	-	bc6dabfff6be	bc6dabfff6be	identical
-tests/detect-code-changes.test.js	b5b3dca4b82e	e034b1b7c412	e034b1b7c412	identical
+tests/detect-code-changes.test.js	b5b3dca4b82e	e034b1b7c412	6aeb7278dfde	adapted
+tests/detect-code-ranges.test.js	-	-	cd2ae7fef457	local-only
 tests/discovery-cli.test.js	e2646c2d1808	-	e2646c2d1808	local-only
 tests/discovery.test.js	84047a83bda5	-	84047a83bda5	local-only
 tests/docker-build.test.js	895b3050ff8d	e9c49083365b	e9c49083365b	identical
@@ -671,7 +674,8 @@ tests/github-actions-log.test.js	-	001a66140a38	001a66140a38	identical
 tests/github-api.test.js	fdb87eb9a28b	-	fdb87eb9a28b	local-only
 tests/github-log-download.test.js	5f5dbbc17b81	-	5f5dbbc17b81	local-only
 tests/github-only.test.js	6b2edcdeb6a9	-	6b2edcdeb6a9	local-only
-tests/helpers/bounded-run.js	-	bfc3c27e9c67	-	template-only
+tests/helpers/bounded-run.js	-	bfc3c27e9c67	bfc3c27e9c67	identical
+tests/helpers/change-repository.js	-	-	e50c528fdc12	local-only
 tests/helpers/ci-workflow-budgets.js	-	911bca303313	911bca303313	identical
 tests/helpers/conditional-registration.js	-	f459774dae53	-	template-only
 tests/helpers/env.js	-	2297df98e46b	2297df98e46b	identical
@@ -711,7 +715,7 @@ tests/permissions.test.js	0cc708fc279e	-	0cc708fc279e	local-only
 tests/pipeline-recovery.test.js	-	5283fdd89ff6	-	template-only
 tests/pipeline-requirements.test.js	-	1cfb15390443	-	template-only
 tests/pipeline-status.test.js	961345967977	e6d09976e445	2a928b3e99f6	adapted
-tests/pr-guards.test.js	-	4f6341cf75f5	4f6341cf75f5	identical
+tests/pr-guards.test.js	-	4f6341cf75f5	1627bf5e6159	adapted
 tests/preview-tools.test.js	-	abdc24c30031	abdc24c30031	identical
 tests/protection-cli.test.js	76e01109ff00	-	76e01109ff00	local-only
 tests/protection-drift.test.js	3f335e9bc8a3	-	3f335e9bc8a3	local-only
@@ -728,9 +732,9 @@ tests/publish-retry.test.js	4c40bff04233	647cb986bfa8	647cb986bfa8	identical
 tests/push-failure-classifier.test.js	360890e8c4c6	360890e8c4c6	360890e8c4c6	identical
 tests/push-main-with-rebase-retry.test.js	8fdedf36f075	f44598370324	f44598370324	identical
 tests/recheck-broken-links.test.js	-	db955656f715	db955656f715	identical
-tests/release-api-integrity.test.js	-	1d1cc2653f12	-	template-only
+tests/release-api-integrity.test.js	-	1d1cc2653f12	983ad0588eda	adapted
 tests/release-badge.test.js	ba4e80859cc5	2782ffb7e9c8	94735c8b8813	adapted
-tests/release-integrity.test.js	-	c7a07979ac9d	-	template-only
+tests/release-integrity.test.js	-	c7a07979ac9d	c7a07979ac9d	identical
 tests/release-metadata.test.js	-	e38eba5bedbc	e38eba5bedbc	identical
 tests/release-naming.test.js	4a7c63f42652	4a7c63f42652	4a7c63f42652	identical
 tests/release-notes-description.test.js	-	915939989e62	-	template-only
@@ -745,7 +749,7 @@ tests/repair-revision.test.js	396174c58347	-	396174c58347	local-only
 tests/repair-verification.test.js	dc3e8ef0d353	-	dc3e8ef0d353	local-only
 tests/repo-issues.test.js	ffa5bd4a2963	-	ffa5bd4a2963	local-only
 tests/required-docs.test.js	-	24b14816a239	-	template-only
-tests/rerun-unacquired.test.js	-	505c199c8611	17cb5acd044b	adapted
+tests/rerun-unacquired.test.js	-	505c199c8611	a33870ede064	adapted
 tests/reusable-secret-health.test.js	e807b12736a4	-	e807b12736a4	local-only
 tests/run-with-budget-warning.test.js	3410482680b0	604ee38ced1c	604ee38ced1c	identical
 tests/sanitize-npm-userconfig.test.js	5edb4c500f94	5edb4c500f94	5edb4c500f94	identical
@@ -769,11 +773,11 @@ tests/simulate-fresh-merge.test.js	a3a6b61a69d5	e44b3c2ed9ef	e44b3c2ed9ef	identi
 tests/smoke-test-package.test.js	0bebca42c929	be6dfe2655ab	6989da02902e	adapted
 tests/status-gate-coverage.test.js	-	26af430cb344	26af430cb344	identical
 tests/tag-prefix.test.js	f18cbcefe556	b790b3c6b28e	bbe5cbe56488	adapted
-tests/temp-cleanup.test.js	-	bbecb9592e66	-	template-only
+tests/temp-cleanup.test.js	-	bbecb9592e66	bbecb9592e66	identical
 tests/transient-links.test.js	-	67efd1b10f71	-	template-only
 tests/universal-app.test.js	921c8a4e9774	946bc8b89887	876752cabee7	adapted
 tests/use-module-cache.test.js	8ef217ef7b5b	-	8ef217ef7b5b	local-only
-tests/use-module-integration.test.js	dbd3a500f25d	20742a2a5914	4c5e77cf2cbd	adapted
+tests/use-module-integration.test.js	dbd3a500f25d	20742a2a5914	-	template-only
 tests/use-module.test.js	080104820e9b	35d18503ad76	080104820e9b	project-specific
 tests/variables-cli.test.js	6109857fe90b	-	6109857fe90b	local-only
 tests/variables.test.js	3a611cfd9f96	-	3a611cfd9f96	local-only
@@ -787,5 +791,5 @@ tests/wait-for-npm.test.js	b170bb8f4d52	2a2fe94f0940	2a2fe94f0940	identical
 tests/wayback-cli.test.js	-	0d7e069536c1	-	template-only
 tests/wayback-retry.test.js	-	95bddcb4f6b7	-	template-only
 tests/workflow-permissions.test.js	2794f04de2bb	3c07c5db8dec	3c07c5db8dec	identical
-tests/workflow-reliability.test.js	893f23a47c0a	a4acb8d975ab	a4acb8d975ab	identical
+tests/workflow-reliability.test.js	893f23a47c0a	a4acb8d975ab	18809bcff028	adapted
 tests/workflows-lint.test.js	2aa62a5cb3a6	20c79c7a1a42	20c79c7a1a42	identical
