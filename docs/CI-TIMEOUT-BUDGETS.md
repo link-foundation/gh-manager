@@ -123,7 +123,7 @@ neither of which was involved in the original failure.
 
 | Release workflow job         | Backstop    | Step budgets                                                                                                                 |
 | ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `test`                       | 15 min      | Shared project install 210s and artifact SDK install 100s. Node.js 300s, Bun 200s, or Deno preparation 120s plus suite 160s. |
+| `test`                       | 15 min      | Shared project install 110s and artifact SDK install 100s. Node.js 300s, Bun 300s, or Deno preparation 120s plus suite 160s. |
 | `docker-build`               | 30 min      | Image build 20 min.                                                                                                          |
 | `docker-publish-config`      | 45 min      | npm availability wait 1800s.                                                                                                 |
 | `docker-publish-build`       | 30 min      | Image build and push 20 min, artifact SDK install 60s.                                                                       |
