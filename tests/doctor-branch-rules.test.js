@@ -53,6 +53,9 @@ describe('doctor --from <reviewed ruleset>', () => {
       { policy: desiredPolicy(), fix: true, confirm: () => true }
     );
     expect(report.remaining).toBe(0);
+    expect(report.repositories[0].branchRules.rulesetWrite.outcome).toBe(
+      'acknowledged'
+    );
     expect(api.writes().map((c) => `${c.method} ${c.path}`)).toEqual([
       `PUT /repos/${REPO}/rulesets/${LIVE_RULESET_ID}`,
     ]);

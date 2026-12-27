@@ -1,13 +1,13 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
-import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
+import { verifyHistory, blocksPush, verificationError } from './history.js';
 import {
   defaultRef,
-  verifyHistory,
-  blocksPush,
-  verificationError,
-} from './history.js';
-import { planCleanup, applyCleanup } from './migration.js';
+  planCleanup,
+  applyCleanup,
+  recheckCleanup,
+} from './migration.js';
+import { ownedBy, saveRuleset } from './mutations.js';
 import { ruleSatisfied } from './scoped.js';
 import { ProtectionApi } from './api.js';
 import { classicProtected, planClassic } from './classic.js';
@@ -41,6 +41,7 @@ function validateTarget(target) {
 function failure(error) {
   return {
     action: 'failed',
+    ...(error.rateLimited ? { rateLimited: true } : {}),
     ...(error.capability ? { capability: error.capability } : {}),
     reason: error.message,
     exitCode: error.exitCode ?? EXIT_CODES.FAILURE,
@@ -50,39 +51,20 @@ function failure(error) {
 class ProtectionManager {
   constructor(options) {
     this.api = new ProtectionApi(options);
-    this.verificationTimeout =
-      options.verificationTimeout ?? VERIFICATION_TIMEOUT_MS;
-    if (
-      !Number.isFinite(this.verificationTimeout) ||
-      this.verificationTimeout < 0
-    ) {
-      throw new CliError(
-        'Verification timeout must be a finite nonnegative duration.',
-        EXIT_CODES.USAGE
-      );
-    }
   }
 
   async rulesetPlan(scope, policy) {
     const existing = await this.api.rulesets(scope);
-    const owned = (ruleset) =>
-      scope.org
-        ? ruleset.source_type === 'Organization' &&
-          ruleset.source?.toLowerCase() === scope.org.toLowerCase()
-        : ruleset.source_type === 'Repository' &&
-          ruleset.source?.toLowerCase() ===
-            `${scope.repo.owner}/${scope.repo.name}`.toLowerCase();
     const named = existing.find(
-      (rule) => rule.name === policy.name && owned(rule)
+      (rule) => rule.name === policy.name && ownedBy(rule, scope)
     );
-    const protectedBy = existing.find(
-      (ruleset) =>
-        (!policy.defaultBranch ||
-          (owned(ruleset) && (!named || ruleset.id === named.id))) &&
-        rulesetProtects(ruleset, policy, Boolean(scope.org))
+    const protectedBy = existing.find((rule) =>
+      rulesetProtects(rule, policy, Boolean(scope.org))
     );
+    const snapshot = policy.defaultBranch ? { rulesets: existing } : {};
     if (protectedBy) {
       return {
+        ...snapshot,
         action: 'already protected',
         route: 'ruleset',
         scope,
@@ -98,6 +80,7 @@ class ProtectionManager {
       };
     }
     return {
+      ...snapshot,
       action: named ? 'update' : 'create',
       route: 'ruleset',
       scope,
@@ -186,23 +169,62 @@ class ProtectionManager {
   }
 
   async plan(target, options = {}) {
+    if (options.includeLiveBranches && !options.cleanupClassic) {
+      throw new CliError(
+        '--include-live-branches requires --cleanup-classic.',
+        EXIT_CODES.USAGE
+      );
+    }
     if (options.cleanupClassic && !options.defaultBranch) {
       throw new CliError(
         '--cleanup-classic requires --default-branch.',
         EXIT_CODES.USAGE
       );
     }
-    const plan = await this.planProtection(target, options);
+    const plan = await this.planProtection(
+      globalThis.structuredClone(target),
+      options
+    );
+    if (plan.inventoryFailed) {
+      return plan;
+    }
     if (options.cleanupClassic && plan.organization?.action !== 'failed') {
-      return planCleanup(this, plan, options.savedPlan);
+      return planCleanup(
+        this,
+        plan,
+        options.savedPlan,
+        options.includeLiveBranches
+      );
+    }
+    if (plan.policy.defaultBranch) {
+      for (const entry of plan.repositories) {
+        if (!['create', 'update'].includes(entry.action)) {
+          continue;
+        }
+        try {
+          entry.reviewedRef = await defaultRef(this.api, entry.repo);
+          if (
+            entry.reviewedRef &&
+            entry.reviewedRef.name !== entry.default_branch
+          ) {
+            throw verificationError('Default branch changed during review.');
+          }
+          if (blocksPush(entry.reviewedRef?.branchProtectionRule)) {
+            throw verificationError(
+              'Classic protection may block ordinary pushes. Review --cleanup-classic.'
+            );
+          }
+        } catch (error) {
+          Object.assign(entry, failure(error));
+        }
+      }
     }
     return plan;
   }
 
-  async planProtection(target, options) {
-    validateTarget(target);
-    const policy = protectionPolicy(options, target);
-    const inventory = (await this.api.repositories(target)).map((repo) => ({
+  async inventory(target) {
+    return (await this.api.repositories(target)).map((repo) => ({
+      id: repo.id,
       name: repo.name,
       full_name: repo.full_name,
       owner: { login: repo.owner.login },
@@ -210,19 +232,87 @@ class ProtectionManager {
       fork: Boolean(repo.fork),
       default_branch: repo.default_branch,
     }));
-    if (inventory.length === 0 && !target.org) {
+  }
+
+  async recheckEntry(entry) {
+    if (entry.backup) {
+      await recheckCleanup(this.api, entry);
+    } else if (
+      !sameValue(entry.reviewedRef, await defaultRef(this.api, entry.repo))
+    ) {
+      throw verificationError(
+        'Default branch or classic protection changed after review.'
+      );
+    }
+  }
+
+  async recheckOrganization(plan) {
+    for (const entry of plan.repositories) {
+      if (entry.action !== 'skipped') {
+        await this.recheckEntry(entry);
+      }
+    }
+    const ordered = (list) =>
+      list.sort((a, b) => a.full_name.localeCompare(b.full_name));
+    if (
+      !sameValue(
+        ordered(await this.inventory(plan.target)),
+        ordered([...plan.inventory])
+      )
+    ) {
+      throw verificationError(
+        'Organization repository inventory changed during confirmation. Review again.'
+      );
+    }
+  }
+
+  async planProtection(target, options) {
+    validateTarget(target);
+    const policy = globalThis.structuredClone(
+      protectionPolicy(options, target)
+    );
+    let inventory;
+    try {
+      inventory = await this.inventory(target);
+    } catch (error) {
+      const saved = options.savedPlan;
+      if (
+        !options.cleanupClassic ||
+        !sameValue(saved?.target, target) ||
+        !saved?.repositories?.length
+      ) {
+        throw error;
+      }
+      // A failed list cannot establish that even one approved target is safe.
+      return {
+        target,
+        policy,
+        inventory: [],
+        repositories: saved.repositories.map(({ repository }) => ({
+          repository,
+          ...failure(error),
+        })),
+        inventoryFailed: true,
+      };
+    }
+    if (inventory.length === 0 && !target.org && !options.savedPlan) {
       throw new CliError(
         'No owned repositories were found for this target.',
         EXIT_CODES.NO_MATCHES
       );
     }
-    let plan = { target, policy, inventory, repositories: [] };
+    const plan = { target, policy, inventory, repositories: [] };
     if (!target.org || options.perRepository) {
       return this.fallbackPlan(plan);
     }
+    return this.organizationPlan(plan, options);
+  }
+
+  async organizationPlan(plan, options) {
+    const { target, policy, inventory } = plan;
     try {
       const organization = await this.rulesetPlan({ org: target.org }, policy);
-      plan = {
+      return {
         ...plan,
         organization,
         repositories: inventory.map((repo) => ({
@@ -237,12 +327,13 @@ class ProtectionManager {
             : {}),
         })),
       };
-      return plan;
     } catch (error) {
       if (
         options.organizationOnly ||
         policy.defaultBranch ||
-        (error.capability && error.status === 403)
+        error.capability ||
+        error.rateLimited ||
+        error.status >= 500
       ) {
         return this.organizationFailure(plan, error);
       }
@@ -256,7 +347,7 @@ class ProtectionManager {
   organizationFailure(plan, error) {
     return {
       ...plan,
-      organization: failure(error),
+      organization: { ...plan.organization, ...failure(error) },
       repositories: plan.inventory.map((repo) => ({
         repository: repo.full_name,
         action: 'skipped',
@@ -287,9 +378,8 @@ class ProtectionManager {
   }
 
   async approve(plan, options) {
-    // Confirmation callbacks must not be able to extend a reviewed ID list.
-    const reviewed = () =>
-      plan.cleanupClassic ? JSON.parse(JSON.stringify(plan)) : plan;
+    // Keep the approved request private, even when display code holds a reference.
+    const reviewed = () => globalThis.structuredClone(plan);
     await options.onPlan?.(reviewed());
     const changes =
       plan.repositories.some((entry) =>
@@ -311,32 +401,13 @@ class ProtectionManager {
     }
   }
 
-  verify(read, accept, description) {
-    return confirmUntil({
-      read,
-      accept,
-      timeout: this.verificationTimeout,
-      description,
-    });
-  }
-
   async writeRuleset(entry) {
     const base = this.api.base(entry.scope);
-    if (
-      entry.action === 'create' &&
-      entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH')
-    ) {
-      const current = await this.api.pages(base);
-      if (
-        current.some(
-          (item) =>
-            item.name === entry.after.name &&
-            item.source_type ===
-              (entry.scope.org ? 'Organization' : 'Repository')
-        )
-      ) {
+    if (entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH')) {
+      const current = await this.api.rulesets(entry.scope);
+      if (!sameValue(current, entry.backup?.rulesets ?? entry.rulesets)) {
         throw new CliError(
-          'A named ruleset appeared since review. Review the plan again.'
+          'Rulesets changed since review. Check for equivalent policies and review again.'
         );
       }
     }
@@ -348,27 +419,15 @@ class ProtectionManager {
         );
       }
     }
-    const created = await this.api.send(
-      entry.action === 'update' ? `${base}/${entry.id}` : base,
-      { method: entry.action === 'update' ? 'PUT' : 'POST', body: entry.after }
-    );
-    if (
-      !Number.isInteger(created?.id) ||
-      (entry.action === 'update' && created.id !== entry.id)
-    ) {
-      throw new CliError(
-        'GitHub did not return a ruleset ID.',
-        EXIT_CODES.VERIFICATION_FAILED
-      );
-    }
-    return created.id;
+    return saveRuleset(this.api, entry, entry.scope, entry.id);
   }
 
   verifyRuleset(entry, id) {
     const defaultBranch =
       entry.after.conditions.ref_name.include.includes('~DEFAULT_BRANCH');
-    return this.verify(
-      () => this.api.send(`${this.api.base(entry.scope)}/${id}`),
+    return this.api.verify(
+      (signal) =>
+        this.api.send(`${this.api.base(entry.scope)}/${id}`, { signal }),
       (value) =>
         value?.id === id &&
         value.name === entry.after.name &&
@@ -392,8 +451,8 @@ class ProtectionManager {
       );
     }
     const path = `${repoPath(entry.repo)}/rules/branches/${encodeURIComponent(branch)}`;
-    await this.verify(
-      () => this.api.pages(path),
+    await this.api.verify(
+      (signal) => this.api.pages(path, signal),
       (rules) => policy.rules.every((wanted) => ruleSatisfied(rules, wanted)),
       `effective rules on ${entry.repository}/${branch}`
     );
@@ -454,8 +513,8 @@ class ProtectionManager {
         }
         await this.api.send(branch.path, { method: 'PUT', body: branch.after });
       }
-      await this.verify(
-        () => this.api.send(branch.path),
+      await this.api.verify(
+        (signal) => this.api.send(branch.path, { signal }),
         classicProtected,
         `classic protection on ${branch.branch}`
       );
@@ -471,6 +530,16 @@ class ProtectionManager {
     const replacement = plan.organization ?? { ...entry };
     const changed = replacement.action !== 'already protected';
     if (!plan.organization && changed) {
+      await this.recheckEntry(entry);
+      const metadata = plan.inventory.find(
+        (item) => item.full_name === entry.repository
+      );
+      const [current] = await this.inventory({ repo: entry.repo });
+      if (!sameValue(metadata, current)) {
+        throw verificationError(
+          'Repository identity, archive status or default branch changed after review.'
+        );
+      }
       replacement.id = await this.writeRuleset(entry);
     }
     entry.changed = changed;
@@ -561,12 +630,18 @@ class ProtectionManager {
   async applyOrganization(plan, options) {
     let id;
     try {
+      if (plan.policy.defaultBranch) {
+        await this.recheckOrganization(plan);
+      }
       id = await this.writeRuleset(plan.organization);
     } catch (error) {
       if (
         options.organizationOnly ||
         plan.policy.defaultBranch ||
-        (error.capability && error.status === 403)
+        error.capability ||
+        error.rateLimited ||
+        error.status >= 500 ||
+        plan.organization?.rulesetWrite?.outcome === 'unknown'
       ) {
         return this.organizationFailure(plan, error);
       }
@@ -599,10 +674,10 @@ class ProtectionManager {
     }
     const plan = await this.plan(target, options);
     if (options.dryRun) {
-      await options.onPlan?.(plan);
+      await options.onPlan?.(globalThis.structuredClone(plan));
       return { ...plan, dryRun: true };
     }
-    if (plan.organization?.action === 'failed') {
+    if (plan.inventoryFailed || plan.organization?.action === 'failed') {
       return plan;
     }
     return this.applyPlan(plan, options);
@@ -610,11 +685,25 @@ class ProtectionManager {
 
   async applyPlan(plan, options) {
     if (
-      plan.cleanupClassic &&
+      plan.policy.defaultBranch &&
       plan.organization &&
       plan.repositories.some((item) => item.action === 'failed')
     ) {
       return this.organizationFailureWithInventory(plan);
+    }
+    if (
+      plan.cleanupClassic &&
+      plan.repositories.some((entry) => entry.action === 'failed')
+    ) {
+      for (const entry of plan.repositories) {
+        if (!['failed', 'skipped'].includes(entry.action)) {
+          Object.assign(entry, {
+            action: 'skipped',
+            reason: 'Incomplete reviewed inventory.',
+          });
+        }
+      }
+      return plan;
     }
     await this.approve(plan, options);
     if (plan.organization && plan.organization.action !== 'already protected') {
@@ -629,6 +718,15 @@ class ProtectionManager {
   async applyRepositories(plan, options) {
     const repositories = [];
     for (const entry of plan.repositories) {
+      if (this.api.signal?.aborted) {
+        repositories.push({
+          ...entry,
+          action: 'skipped',
+          reason: 'Protection operation cancelled.',
+          exitCode: EXIT_CODES.ABORTED,
+        });
+        continue;
+      }
       try {
         repositories.push(
           plan.organization &&
@@ -643,7 +741,10 @@ class ProtectionManager {
             : await this.applyRepository(entry, plan, options)
         );
       } catch (error) {
-        if (error.exitCode === EXIT_CODES.ABORTED) {
+        if (
+          error.exitCode === EXIT_CODES.ABORTED &&
+          !this.api.signal?.aborted
+        ) {
           throw error;
         }
         repositories.push({ ...entry, ...failure(error) });

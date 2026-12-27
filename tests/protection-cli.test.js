@@ -72,7 +72,7 @@ describe('protect command', () => {
     );
   });
 
-  it('falls back after GitHub rejects org creation for the plan', async () => {
+  it('requires explicit repository fallback for an organization upgrade response', async () => {
     const api = protectionApi({
       reject: ({ path, method }) =>
         path === '/orgs/acme/rulesets' && method === 'POST'
@@ -80,10 +80,9 @@ describe('protect command', () => {
           : null,
     });
     const result = await command(['--org', 'acme'], api);
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
     expect(writes(api).map((call) => call.path)).toEqual([
       '/orgs/acme/rulesets',
-      '/repos/acme/one/rulesets',
     ]);
     expect(result.output + result.errors).toContain('Upgrade');
   });
@@ -236,4 +235,34 @@ describe('protect plans, confirmation and custom policies', () => {
       expect(api.calls.length).toBe(0);
     }
   });
+});
+
+it('rejects scoped selectors on managed routes before any requests', async () => {
+  for (const args of [
+    ['acme/one', '--branch', 'main'],
+    ['acme/one', '--ruleset', '77'],
+    [
+      'acme/one',
+      '--from',
+      'examples/protection-policy.json',
+      '--branch',
+      'dev',
+    ],
+    ['--org', 'acme', '--per-repository', '--branch', 'main'],
+    ['--org', 'acme', '--organization-only', '--ruleset', '77'],
+    ['acme/one', '--default-branch', '--branch', 'main'],
+  ]) {
+    for (const flags of [
+      [],
+      ['--yes'],
+      ['--dry-run', '--json'],
+      ['--yes', '--json'],
+    ]) {
+      const api = protectionApi();
+      const result = await command([...args, ...flags], api);
+      expect(result.code).toBe(2);
+      expect(result.errors + result.output).toContain('scoped --from');
+      expect(api.calls).toEqual([]);
+    }
+  }
 });

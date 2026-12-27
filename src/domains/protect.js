@@ -50,6 +50,36 @@ function resolveTarget(context) {
       : {};
 }
 
+function showCleanup(show, entry) {
+  show(
+    `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
+  );
+  for (const candidate of entry.candidates) {
+    show(
+      `    ${candidate.branch} (${candidate.live ? 'live' : 'stale'}) ${candidate.id} would lose ${candidate.loss.join(', ')}.`
+    );
+    if (candidate.remaining) {
+      show(
+        `      Remaining restrictions: ${candidate.remaining.join(', ') || 'none found'}.`
+      );
+    }
+  }
+  const retained = entry.backup.classic.filter((rule) =>
+    entry.retainedIds.includes(rule.id)
+  );
+  show(
+    `    Retained classic rules: ${retained.map((rule) => `${rule.pattern} (${rule.id})`).join(', ') || 'none'}.`
+  );
+  show(
+    `    Other rulesets: ${
+      entry.backup.rulesets
+        .filter((rule) => rule.id !== entry.id)
+        .map((rule) => `${rule.name} (#${rule.id})`)
+        .join(', ') || 'none'
+    }.`
+  );
+}
+
 function showPlan(context, plan) {
   const show = context.flags.json ? context.log.debug : context.log.info;
   if (plan.warning) {
@@ -81,10 +111,8 @@ function showPlan(context, plan) {
         `    diff: ${JSON.stringify({ before: entry.before, after: entry.after }, null, 2)}`
       );
     }
-    if (entry.backup) {
-      show(
-        `    classic patterns: ${entry.backup.classic.map((rule) => rule.pattern).join(', ')}. Eligible IDs: ${entry.candidateIds.join(', ')}. Approved IDs: ${entry.approvedIds.join(', ')}.`
-      );
+    if (entry.retainedIds) {
+      showCleanup(show, entry);
     }
     if (entry.branches) {
       show(`    ${entry.limitation}`);
@@ -213,6 +241,9 @@ async function protectScoped(context, target, document) {
 }
 
 function showEntry(context, entry) {
+  for (const warning of entry.warnings ?? []) {
+    context.log.warn(warning);
+  }
   const show = entry.action === 'failed' ? context.log.error : context.log.info;
   show(
     `${entry.repository}: ${entry.action}${entry.verified ? ' (verified through the API)' : ''}${entry.branchVerification ? `; ${entry.verifiedBranch ?? ''} ${entry.branchVerification}` : ''}${entry.reason ? `; ${entry.reason}` : ''}${entry.limitation ? `; ${entry.limitation}` : ''}`
@@ -224,6 +255,11 @@ function showResult(context, result) {
     printJson(context, result);
   } else if (result.organization?.action === 'failed') {
     context.log.error(result.organization.reason);
+    for (const entry of result.repositories.filter(
+      (item) => item.action === 'failed'
+    )) {
+      showEntry(context, entry);
+    }
   } else if (result.dryRun) {
     context.log.info('Dry run: nothing was changed.');
   } else {
@@ -233,7 +269,7 @@ function showResult(context, result) {
   }
   return (
     result.organization?.exitCode ??
-    result.repositories.find((entry) => entry.action === 'failed')?.exitCode ??
+    result.repositories.find((entry) => entry.exitCode)?.exitCode ??
     EXIT_CODES.SUCCESS
   );
 }
@@ -253,13 +289,13 @@ async function protect(context) {
   const { organizationOnly, perRepository } = context.flags;
   const defaultBranch =
     context.flags.defaultBranch || organizationHistory(target, document);
-  if (defaultBranch && (context.flags.branch || context.flags.ruleset)) {
+  const { cleanupClassic, plan: planPath } = context.flags;
+  if (context.flags.includeLiveBranches && !cleanupClassic) {
     throw new CliError(
-      'Dynamic scope cannot be combined with --branch or --ruleset.',
+      '--include-live-branches requires --cleanup-classic.',
       EXIT_CODES.USAGE
     );
   }
-  const { cleanupClassic, plan: planPath } = context.flags;
   if (cleanupClassic && !defaultBranch) {
     throw new CliError(
       '--cleanup-classic requires --default-branch.',
@@ -273,6 +309,15 @@ async function protect(context) {
     !perRepository
   ) {
     return protectScoped(context, target, document);
+  }
+  if (
+    context.flags.branch !== undefined ||
+    context.flags.ruleset !== undefined
+  ) {
+    throw new CliError(
+      '--branch and --ruleset require a scoped --from policy for one repository. Use --default-branch alone to follow the default.',
+      EXIT_CODES.USAGE
+    );
   }
   if (planPath && !cleanupClassic) {
     throw new CliError(
@@ -307,6 +352,7 @@ async function protectManaged(
     organizationOnly,
     perRepository,
     cleanupClassic,
+    includeLiveBranches: context.flags.includeLiveBranches,
     savedPlan: planPath
       ? await readJson(planPath, 'reviewed cleanup backup')
       : undefined,
@@ -335,6 +381,7 @@ async function protectManaged(
       target,
       action: 'failed',
       reason: error.message,
+      ...(error.rulesetWrite && { rulesetWrite: error.rulesetWrite }),
       exitCode,
     });
     return exitCode;
@@ -349,8 +396,8 @@ export const protectDomain = {
     'gh-manager protect <owner>/<repo> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> [--dry-run] [--yes]',
     'gh-manager protect --org <organization> --default-branch [--organization-only | --per-repository]',
-    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --dry-run --json > backup.json',
-    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic --plan reviewed.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic [--include-live-branches] --dry-run --json > backup.json',
+    'gh-manager protect <owner>/<repo> --default-branch --cleanup-classic [--include-live-branches] --plan reviewed.json',
     'gh-manager protect --user <login> [--dry-run] [--yes]',
     'gh-manager protect <owner>/<repo> --name protection --rule pull_request',
     'gh-manager protect <owner>/<repo> --from rules.json',

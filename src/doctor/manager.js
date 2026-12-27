@@ -51,6 +51,17 @@ async function repairBranchRules(entry, { drift, policy, plans }) {
     const result = await drift.apply(plan, policy, { confirm: () => true });
     entry.branchRules.action = result.action;
     entry.branchRules.readBack = result.readBack;
+    if (result.rulesetWrite) {
+      entry.branchRules.rulesetWrite = result.rulesetWrite;
+    }
+    // The repair works on a private copy. Replace the original findings
+    // with the verified results without disturbing other diagnoses.
+    if (result.verified) {
+      entry.findings = entry.findings.map((finding) => {
+        const index = plan.findings.indexOf(finding);
+        return index < 0 ? finding : result.findings[index];
+      });
+    }
     if (result.reason) {
       entry.errors.push({ error: result.reason });
     }
@@ -137,7 +148,7 @@ export function createDoctor({
           .map((f) => ({ repository: entry.repository, ...f }))
       );
       if (fix && !dryRun && planned.length) {
-        if (!(await confirm(planned))) {
+        if (!(await confirm(globalThis.structuredClone(planned)))) {
           throw new CliError(
             'Aborted: nothing was changed.',
             EXIT_CODES.ABORTED

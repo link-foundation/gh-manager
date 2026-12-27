@@ -23,23 +23,6 @@ export function verificationError(message) {
   return new CliError(message, EXIT_CODES.VERIFICATION_FAILED);
 }
 
-export async function defaultRef(api, repo) {
-  const data = await api.graphql(
-    `
-    query DefaultProtection($owner:String!, $name:String!) {
-      repository(owner:$owner, name:$name) {
-        defaultBranchRef { name branchProtectionRule { ${classicFields} } }
-      }
-    }`,
-    repo
-  );
-  const ref = data.repository?.defaultBranchRef;
-  if (ref === null || (ref?.name && 'branchProtectionRule' in ref)) {
-    return ref;
-  }
-  throw verificationError('Cannot read default branch and classic protection.');
-}
-
 // The branch rules API also evaluates hypothetical refs, even in a one-branch repository.
 export async function verifyHistory(manager, entry, replacement, ref) {
   const branch = ref?.name;
@@ -49,8 +32,9 @@ export async function verifyHistory(manager, entry, replacement, ref) {
     );
   }
   const base = `${repoPath(entry.repo)}/rules/branches`;
-  const rules = await manager.verify(
-    () => manager.api.pages(`${base}/${encodeURIComponent(branch)}`),
+  const rules = await manager.api.verify(
+    (signal) =>
+      manager.api.pages(`${base}/${encodeURIComponent(branch)}`, signal),
     (items) => {
       const own = items.filter((rule) => rule.ruleset_id === replacement.id);
       return replacement.after.rules.every((wanted) =>
@@ -72,15 +56,40 @@ export async function verifyHistory(manager, entry, replacement, ref) {
   }
   const other =
     branch === 'gh-manager-probe' ? 'gh-manager-other' : 'gh-manager-probe';
-  await manager.verify(
-    () => manager.api.pages(`${base}/${other}`),
+  const sample = await manager.api.verify(
+    (signal) => manager.api.pages(`${base}/${other}`, signal),
     (items) =>
       !items.some(
         (rule) => activeRule(rule) && rule.ruleset_id === replacement.id
       ),
     `that ruleset ${replacement.id} excludes non-default ref ${other}`
   );
+  const remainingRulesets = [];
+  for (const rule of sample.filter(activeRule)) {
+    const known = (
+      entry.backup?.rulesets ??
+      entry.rulesets ??
+      replacement.rulesets ??
+      []
+    ).find((item) => item.id === rule.ruleset_id);
+    remainingRulesets.push({
+      id: rule.ruleset_id,
+      type: rule.type,
+      source: rule.ruleset_source ?? known?.source,
+      sourceType: rule.ruleset_source_type ?? known?.source_type,
+      name: known?.name,
+    });
+  }
   return {
+    ...(remainingRulesets.length
+      ? {
+          remainingRulesets,
+          aggregateCoverage: 'partial',
+          warnings: [
+            `Other active rules still cover ${other}: ${remainingRulesets.map((rule) => `${rule.source ?? 'ruleset'} #${rule.id} ${rule.type}`).join(', ')}.`,
+          ],
+        }
+      : {}),
     verifiedBranch: branch,
     excludedBranchSample: other,
     branchVerification:

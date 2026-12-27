@@ -39,6 +39,13 @@ function graphqlResponse(body, repositories, options, reply) {
     result ?? {
       data: {
         repository: {
+          id: `id-${item.name}`,
+          isArchived: item.archived,
+          branchProtectionRules: {
+            nodes: [],
+            totalCount: 0,
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
           defaultBranchRef: options.empty
             ? null
             : { name: item.default_branch, branchProtectionRule: null },

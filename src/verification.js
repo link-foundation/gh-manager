@@ -71,15 +71,23 @@ export async function pollUntil({
  * @param {() => Promise<any>} options.read - Reads the current value
  * @param {(value: any) => boolean} options.accept - Decides whether to stop
  * @param {number} options.timeout - Total time to keep polling, in ms
+ * @param {(ms: number) => Promise<void>} [options.sleep] - Optional cancellable delay
  * @param {string} options.description - What GitHub should confirm
  * @returns {Promise<any>} The accepted reading
  */
-export async function confirmUntil({ read, accept, timeout, description }) {
+export async function confirmUntil({
+  read,
+  accept,
+  timeout,
+  description,
+  sleep,
+}) {
   const result = await pollUntil({
     read,
     accept,
     timeout,
     interval: VERIFICATION_INTERVAL_MS,
+    sleep,
   });
   if (!result.accepted) {
     throw new CliError(

@@ -50,6 +50,7 @@ export const FLAG_SPECS = {
   rerun: { key: 'rerun', type: 'boolean' },
   enable: { key: 'enable', type: 'boolean' },
   disable: { key: 'disable', type: 'boolean' },
+  'include-live-branches': { key: 'includeLiveBranches', type: 'boolean' },
   'cleanup-classic': { key: 'cleanupClassic', type: 'boolean' },
   'default-branch': { key: 'defaultBranch', type: 'boolean' },
   'organization-only': { key: 'organizationOnly', type: 'boolean' },

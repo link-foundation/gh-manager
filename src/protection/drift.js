@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
 import { createRepoManager } from '../github/repos.js';
-import { confirmUntil, VERIFICATION_TIMEOUT_MS } from '../verification.js';
+import { saveRuleset } from './mutations.js';
 import { ProtectionApi } from './api.js';
 import { sameValue } from './policy.js';
 import {
@@ -126,11 +126,11 @@ function chooseTarget(rulesets, { policy, plan, effectiveRules, rulesetId }) {
 }
 
 class RulesetDrift {
-  constructor({ rest, log, verificationTimeout, repos }) {
-    this.api = new ProtectionApi({ rest, log });
+  constructor(options) {
+    const { rest, log, repos } = options;
+    this.api = new ProtectionApi(options);
     this.repos = repos ?? createRepoManager({ rest, log });
     this.log = log;
-    this.verificationTimeout = verificationTimeout ?? VERIFICATION_TIMEOUT_MS;
   }
 
   async read(plan, source, read) {
@@ -599,15 +599,6 @@ class RulesetDrift {
     return plan;
   }
 
-  verify(read, accept, description) {
-    return confirmUntil({
-      read,
-      accept,
-      timeout: this.verificationTimeout,
-      description,
-    });
-  }
-
   async checkDefault(plan) {
     const refs = plan.policy.conditions.ref_name;
     if (
@@ -639,30 +630,26 @@ class RulesetDrift {
         );
       }
     } else {
-      const now = await this.api.pages(base);
-      if (now.some((item) => item.name === plan.after.name)) {
+      const now = await this.api.rulesets({ repo: plan.repo });
+      if (
+        now.some(
+          (item) =>
+            item.name === plan.after.name ||
+            (item.target === 'branch' && rulesetContains(item, plan.after))
+        )
+      ) {
         throw new CliError(
-          `A ruleset named ${JSON.stringify(plan.after.name)} appeared after the plan was reviewed; rerun to review it.`
+          `A ruleset named ${JSON.stringify(plan.after.name)} or an equivalent policy appeared after the plan was reviewed; rerun to review it.`
         );
       }
     }
-    const saved = await this.api.send(
-      plan.action === 'update' ? `${base}/${plan.ruleset.id}` : base,
-      { method: plan.action === 'update' ? 'PUT' : 'POST', body: plan.after }
-    );
-    if (!Number.isInteger(saved?.id)) {
-      throw new CliError(
-        'GitHub did not return a ruleset ID.',
-        EXIT_CODES.VERIFICATION_FAILED
-      );
-    }
-    return saved.id;
+    return saveRuleset(this.api, plan, { repo: plan.repo }, plan.ruleset?.id);
   }
 
   async readBack(plan, id, document) {
     const base = this.api.base({ repo: plan.repo });
-    const saved = await this.verify(
-      () => this.api.send(`${base}/${id}`),
+    const saved = await this.api.verify(
+      (signal) => this.api.send(`${base}/${id}`, { signal }),
       (value) => rulesetContains(value, plan.after),
       `the saved ruleset ${id}`
     );
@@ -670,8 +657,8 @@ class RulesetDrift {
     const policy = scopedPolicy(document);
     const expected = desiredChecks(policy);
     const pending = new Set(plan.projected?.unsatisfied ?? []);
-    const effective = await this.verify(
-      () => this.api.pages(branchPath),
+    const effective = await this.api.verify(
+      (signal) => this.api.pages(branchPath, signal),
       (rules) => {
         const now = compareChecks(
           expected,
@@ -727,7 +714,11 @@ class RulesetDrift {
         reason: `Repository Administration permission is required. Apply the reviewed body in ${plan.fallback.browser} or with: ${plan.fallback.api}`,
       };
     }
-    if (!confirm || !(await confirm(plan))) {
+    const classic = globalThis.structuredClone(plan.classic);
+    plan = globalThis.structuredClone(plan);
+    Object.defineProperty(plan, 'classic', { value: classic });
+    document = globalThis.structuredClone(document);
+    if (!confirm || !(await confirm(globalThis.structuredClone(plan)))) {
       throw new CliError(
         'Aborted: ruleset changes require confirmation or --yes.',
         EXIT_CODES.ABORTED
@@ -737,7 +728,7 @@ class RulesetDrift {
     try {
       id = await this.write(plan);
     } catch (error) {
-      if (error.status === undefined) {
+      if (error.status === undefined && !plan.rulesetWrite) {
         throw error;
       }
       return {
@@ -745,11 +736,20 @@ class RulesetDrift {
         action: 'failed',
         changed: false,
         exitCode: error.exitCode ?? EXIT_CODES.FAILURE,
-        reason: `${error.message} Fallback: edit ${plan.fallback.browser} or run ${plan.fallback.api}`,
+        reason:
+          error.exitCode !== EXIT_CODES.AUTH
+            ? error.message
+            : `${error.message} Fallback: edit ${plan.fallback.browser} or run ${plan.fallback.api}`,
       };
     }
-    const readBack = await this.readBack(plan, id, document);
-    await this.checkDefault(plan);
+    let readBack;
+    try {
+      readBack = await this.readBack(plan, id, document);
+      await this.checkDefault(plan);
+    } catch (error) {
+      error.rulesetWrite = plan.rulesetWrite;
+      throw error;
+    }
     for (const item of plan.findings) {
       item.resolved = item.fixable === true;
     }
