@@ -1,0 +1,249 @@
+{
+  "conclusion": "failure",
+  "createdAt": "2026-12-27T17:57:26Z",
+  "headSha": "aa3ecffbf594866a8bd4760efb8c83ae3cfabc85",
+  "jobs": [
+    {
+      "completedAt": "2026-12-27T17:57:40Z",
+      "conclusion": "success",
+      "databaseId": 161254128544,
+      "name": "Detect Changes",
+      "startedAt": "2026-12-27T17:57:34Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254128544",
+      "steps": 5
+    },
+    {
+      "completedAt": "2026-12-27T17:57:27Z",
+      "conclusion": "skipped",
+      "databaseId": 161254130540,
+      "name": "Check for Manual Version Changes",
+      "startedAt": "2026-12-27T17:57:27Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254130540",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:57:50Z",
+      "conclusion": "success",
+      "databaseId": 161254216339,
+      "name": "Validate Documentation",
+      "startedAt": "2026-12-27T17:57:46Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254216339",
+      "steps": 5
+    },
+    {
+      "completedAt": "2026-12-27T17:58:24Z",
+      "conclusion": "success",
+      "databaseId": 161254216342,
+      "name": "Lint and Format Check",
+      "startedAt": "2026-12-27T17:57:57Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254216342",
+      "steps": 12
+    },
+    {
+      "completedAt": "2026-12-27T17:57:53Z",
+      "conclusion": "success",
+      "databaseId": 161254216350,
+      "name": "Check File Line Limits",
+      "startedAt": "2026-12-27T17:57:47Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254216350",
+      "steps": 6
+    },
+    {
+      "completedAt": "2026-12-27T17:58:00Z",
+      "conclusion": "success",
+      "databaseId": 161254216380,
+      "name": "Test Compilation",
+      "startedAt": "2026-12-27T17:57:53Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254216380",
+      "steps": 5
+    },
+    {
+      "completedAt": "2026-12-27T17:57:40Z",
+      "conclusion": "skipped",
+      "databaseId": 161254217387,
+      "name": "Docker Image Build Check",
+      "startedAt": "2026-12-27T17:57:41Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254217387",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:57:40Z",
+      "conclusion": "skipped",
+      "databaseId": 161254217923,
+      "name": "Check for Changesets",
+      "startedAt": "2026-12-27T17:57:41Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254217923",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:59:16Z",
+      "conclusion": "success",
+      "databaseId": 161254492396,
+      "name": "Test (node on ubuntu-latest)",
+      "startedAt": "2026-12-27T17:58:31Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492396",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T17:59:17Z",
+      "conclusion": "success",
+      "databaseId": 161254492413,
+      "name": "Test (bun on ubuntu-latest)",
+      "startedAt": "2026-12-27T17:58:30Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492413",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T17:59:21Z",
+      "conclusion": "success",
+      "databaseId": 161254492431,
+      "name": "Test (bun on windows-latest)",
+      "startedAt": "2026-12-27T17:58:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492431",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T17:58:53Z",
+      "conclusion": "success",
+      "databaseId": 161254492445,
+      "name": "Test (deno on ubuntu-latest)",
+      "startedAt": "2026-12-27T17:58:30Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492445",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T17:59:10Z",
+      "conclusion": "success",
+      "databaseId": 161254492498,
+      "name": "Test (node on windows-latest)",
+      "startedAt": "2026-12-27T17:58:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492498",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "cancelled",
+      "databaseId": 161254492542,
+      "name": "Test (bun on macos-latest)",
+      "startedAt": "2026-12-27T17:58:24Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492542",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:59:17Z",
+      "conclusion": "success",
+      "databaseId": 161254492557,
+      "name": "Test (deno on windows-latest)",
+      "startedAt": "2026-12-27T17:58:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492557",
+      "steps": 15
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "cancelled",
+      "databaseId": 161254492635,
+      "name": "Test (node on macos-latest)",
+      "startedAt": "2026-12-27T17:58:24Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492635",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "cancelled",
+      "databaseId": 161254492651,
+      "name": "Test (deno on macos-latest)",
+      "startedAt": "2026-12-27T17:58:24Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254492651",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:58:24Z",
+      "conclusion": "skipped",
+      "databaseId": 161254493744,
+      "name": "Create Changeset PR",
+      "startedAt": "2026-12-27T17:58:24Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161254493744",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "skipped",
+      "databaseId": 161260482655,
+      "name": "Instant Release",
+      "startedAt": "2026-12-27T18:13:25Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260482655",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:57Z",
+      "conclusion": "success",
+      "databaseId": 161260483237,
+      "name": "Pipeline Status",
+      "startedAt": "2026-12-27T18:13:46Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260483237",
+      "steps": 7
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "skipped",
+      "databaseId": 161260483373,
+      "name": "Release",
+      "startedAt": "2026-12-27T18:13:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260483373",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "skipped",
+      "databaseId": 161260483503,
+      "name": "Configure Docker Hub Publish",
+      "startedAt": "2026-12-27T18:13:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260483503",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "skipped",
+      "databaseId": 161260484555,
+      "name": "Build Docker Image (${{ matrix.platform }})",
+      "startedAt": "2026-12-27T18:13:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260484555",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T18:13:25Z",
+      "conclusion": "skipped",
+      "databaseId": 161260484706,
+      "name": "Optional Docker Hub Publish",
+      "startedAt": "2026-12-27T18:13:26Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357/job/161260484706",
+      "steps": 0
+    }
+  ],
+  "name": "Checks and release",
+  "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638357"
+}

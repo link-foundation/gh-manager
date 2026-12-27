@@ -1,0 +1,89 @@
+{
+  "conclusion": "success",
+  "createdAt": "2026-12-27T17:57:26Z",
+  "headSha": "aa3ecffbf594866a8bd4760efb8c83ae3cfabc85",
+  "jobs": [
+    {
+      "completedAt": "2026-12-27T17:58:22Z",
+      "conclusion": "success",
+      "databaseId": 161254129007,
+      "name": "Regenerate Preview Images",
+      "startedAt": "2026-12-27T17:57:32Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254129007",
+      "steps": 13
+    },
+    {
+      "completedAt": "2026-12-27T17:58:10Z",
+      "conclusion": "success",
+      "databaseId": 161254129217,
+      "name": "Package desktop app (macos-latest)",
+      "startedAt": "2026-12-27T17:57:30Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254129217",
+      "steps": 9
+    },
+    {
+      "completedAt": "2026-12-27T17:57:49Z",
+      "conclusion": "success",
+      "databaseId": 161254129234,
+      "name": "Build web app",
+      "startedAt": "2026-12-27T17:57:33Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254129234",
+      "steps": 11
+    },
+    {
+      "completedAt": "2026-12-27T17:58:03Z",
+      "conclusion": "success",
+      "databaseId": 161254129340,
+      "name": "Package desktop app (ubuntu-latest)",
+      "startedAt": "2026-12-27T17:57:33Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254129340",
+      "steps": 9
+    },
+    {
+      "completedAt": "2026-12-27T17:58:23Z",
+      "conclusion": "success",
+      "databaseId": 161254129363,
+      "name": "Package desktop app (windows-latest)",
+      "startedAt": "2026-12-27T17:57:28Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254129363",
+      "steps": 9
+    },
+    {
+      "completedAt": "2026-12-27T17:57:27Z",
+      "conclusion": "skipped",
+      "databaseId": 161254130737,
+      "name": "Build iOS app",
+      "startedAt": "2026-12-27T17:57:27Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254130737",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:57:27Z",
+      "conclusion": "skipped",
+      "databaseId": 161254130915,
+      "name": "Build Android app",
+      "startedAt": "2026-12-27T17:57:27Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254130915",
+      "steps": 0
+    },
+    {
+      "completedAt": "2026-12-27T17:58:40Z",
+      "conclusion": "success",
+      "databaseId": 161254272177,
+      "name": "Deploy GitHub Pages",
+      "startedAt": "2026-12-27T17:58:29Z",
+      "status": "completed",
+      "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473/job/161254272177",
+      "steps": 3
+    }
+  ],
+  "name": "Example app",
+  "url": "https://github.com/link-foundation/gh-manager/actions/runs/52148638473"
+}
