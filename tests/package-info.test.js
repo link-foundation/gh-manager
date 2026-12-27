@@ -1,6 +1,6 @@
 /**
  * Tests for deriving package identity from package.json.
- * Reproduces issue #42: release scripts must not use the template placeholder
+ * release scripts must not use the template placeholder
  * package name after a repository changes package.json.
  */
 

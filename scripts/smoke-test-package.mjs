@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { formatNpmPackageVersion, readPackageInfo } from './package-info.mjs';
 
 const DEFAULT_CLI_ARGS = ['--help'];
-const DEFAULT_MAX_ATTEMPTS = 5;
+const DEFAULT_MAX_ATTEMPTS = 35;
 const DEFAULT_PREVIEW_LINES = 5;
 const DEFAULT_SERVER_TIMEOUT_SECONDS = 15;
 const DEFAULT_SLEEP_SECONDS = 10;
@@ -258,7 +258,8 @@ export async function installFromNpm({
     } catch (error) {
       if (attempt === maxAttempts) {
         throw new Error(
-          `Failed to install ${packageSpec} after ${maxAttempts} attempts: ${error.message}`
+          `Failed to install ${packageSpec} after ${maxAttempts} attempts: ${error.message}`,
+          { cause: error }
         );
       }
 
@@ -430,7 +431,8 @@ export async function checkServerEntryPoint({
     stdout(`server OK: ${serverHealthUrl} responded`);
   } catch (error) {
     throw new Error(
-      `HTTP server smoke test failed: ${error.message}\nServer stderr:\n${stderr}`
+      `HTTP server smoke test failed: ${error.message}\nServer stderr:\n${stderr}`,
+      { cause: error }
     );
   } finally {
     child.kill?.('SIGINT');

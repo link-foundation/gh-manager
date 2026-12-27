@@ -12,10 +12,31 @@
  * - link-foundation/js-ai-driven-development-pipeline-template#77
  */
 
-// Failures caused by authentication / registry configuration. Retrying these is
+// Permanent payload, authentication and registry refusals. Retrying these is
 // pointless and only hides the real cause behind a generic
 // "Failed to publish after N attempts" message.
+export const PAYLOAD_TOO_LARGE_PATTERNS = [
+  'e413',
+  'npm error 413',
+  'payload too large',
+];
+
+export function isPayloadTooLargeFailure(output) {
+  return PAYLOAD_TOO_LARGE_PATTERNS.some((pattern) =>
+    String(output || '')
+      .toLowerCase()
+      .includes(pattern)
+  );
+}
+
+export function buildPublishFailureGuidance(packageName, output) {
+  return isPayloadTooLargeFailure(output)
+    ? `npm refused ${JSON.stringify(packageName)} with E413 Payload Too Large. The compressed package tarball grew beyond the registry upload limit; retrying the same bytes cannot help. Run node scripts/check-npm-tarball-size.mjs, inspect its largest files, narrow package.json files, or move platform binaries into version-pinned optionalDependencies.`
+    : buildAuthFailureGuidance(packageName);
+}
+
 export const NON_RETRYABLE_PATTERNS = [
+  ...PAYLOAD_TOO_LARGE_PATTERNS,
   'npm error 404',
   'npm error 401',
   'npm error 403',
@@ -29,8 +50,7 @@ export const NON_RETRYABLE_PATTERNS = [
 ];
 
 /**
- * Determine whether a detected failure is caused by authentication / registry
- * configuration (and therefore should not be retried).
+ * Determine whether a detected failure is permanent and should not be retried.
  * @param {string} output - Combined stdout and stderr (and/or error message)
  * @returns {boolean}
  */
@@ -61,11 +81,16 @@ export function buildAuthFailureGuidance(packageName) {
     'new package with trusted publishing alone, because a trusted publisher can',
     'only be configured for a package that already exists on the registry.',
     '',
-    'Bootstrap the package through browser sign-in and attach trusted publishing:',
-    `  package-registry-manager setup --registry npm --package ${packageName} --execute`,
-    'For an existing package, verify the configured repository, workflow filename',
-    'and environment match the publishing job, and that it has id-token: write.',
-    'Publishing tokens are never stored in GitHub Actions secrets.',
+    'SOLUTION (choose one):',
+    '  1. Bootstrap the first release with a classic automation token:',
+    '     - Create a granular/automation token on npmjs.com with publish access.',
+    '     - Add it as the repository secret NPM_TOKEN.',
+    '     - The release workflow passes it as NODE_AUTH_TOKEN automatically, so',
+    '       the next run will publish the initial version.',
+    '  2. After the package exists, configure OIDC trusted publishing on',
+    '     npmjs.com (Package settings -> Trusted publishing) so future releases',
+    '     need no token at all. The NPM_TOKEN secret then becomes optional.',
+    '     Confirm Allowed actions → npm publish for direct publishing.',
     '',
     'See: https://docs.npmjs.com/trusted-publishers',
     '',

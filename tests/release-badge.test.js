@@ -1,6 +1,6 @@
 /**
  * Tests for npm badge version normalization in release notes.
- * Reproduces issue #40: language-prefixed tags must not be interpolated
+ * language-prefixed tags must not be interpolated
  * directly into shields.io static badge URLs.
  */
 

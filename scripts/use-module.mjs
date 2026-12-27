@@ -189,7 +189,7 @@ function loadSettings(options) {
 /**
  * Fetch and evaluate use-m, caching the result for the whole process.
  *
- * The load is a network dependency of every release script, so it is bounded
+ * The optional compatibility loader uses the network, so it is bounded
  * on both axes: each attempt carries a deadline and a transient failure is
  * retried with exponential backoff. The worst case stays well inside a job's
  * `timeout-minutes` (3 x 15 s + 2 s + 4 s = 51 s by default).
@@ -235,44 +235,68 @@ export async function loadUse(options = {}) {
   throw new Error(
     `Failed to load use-m from ${url} after ${attempts} attempt(s): ` +
       `${lastError?.message ?? String(lastError)}. This is a network ` +
-      'dependency of the release scripts, not a defect in the published ' +
+      'dependency of the optional loader, not a defect in the published ' +
       'package; re-run the job when the CDN answers again.',
     { cause: lastError }
   );
 }
 
-/**
- * Load a package through use-m and return it with CommonJS namespaces
- * normalised around a named export the caller needs.
- *
- * @param {string} moduleName package specifier passed to use-m
- * @param {string} exportName named export that must be callable
- * @param {(name: string) => Promise<unknown>} [use] pre-loaded use-m function
- * @returns {Promise<Record<string, unknown>>}
- */
-export async function useModule(moduleName, exportName, use) {
-  const resolvedUse = use ?? (await loadUse());
-  return resolveNamedExport(
-    await resolvedUse(moduleName),
-    exportName,
-    moduleName
-  );
+/** Only reviewed, lockfile-installed packages can be loaded by this shim. */
+export function loadInstalledModule(name) {
+  switch (name) {
+    case 'command-stream':
+      return import('command-stream');
+    case 'lino-arguments':
+      return import('lino-arguments');
+    default:
+      throw new Error(`Unsupported release dependency: ${name}`);
+  }
+}
+
+/** Preserve normalization and the injectable loader used by unit tests. */
+export async function useModule(
+  moduleName,
+  exportName,
+  load = loadInstalledModule
+) {
+  return resolveNamedExport(await load(moduleName), exportName, moduleName);
 }
 
 /**
- * Load `command-stream` with `$` guaranteed to be callable.
+ * Load `command-stream` with `$` guaranteed to be callable and with
+ * non-zero exits rejecting.
  *
- * @param {(name: string) => Promise<unknown>} [use] pre-loaded use-m function
+ * The errexit switch is the semantics every release script is written
+ * against: without it `$` RESOLVES on a non-zero exit, so every
+ * `try { await $`...`; } catch` in the release path is unreachable and a
+ * crashed step prints the success line. The scripts that deliberately
+ * probe for a non-zero outcome (`push-main-with-rebase-retry.mjs`,
+ * `land-via-pull-request.mjs`) use `runCommand`/`runStrict` from
+ * run-command.mjs, which resolves with the code, so this switch does not
+ * reach them.
+ *
+ * @param {(name: string) => Promise<unknown>} [use] injected module loader
  * @returns {Promise<Record<string, unknown>>} command-stream exports
  */
-export function loadCommandStream(use) {
-  return useModule('command-stream', '$', use);
+export async function loadCommandStream(use) {
+  const commandStream = await useModule('command-stream', '$', use);
+  const shell = commandStream.shell;
+
+  if (shell && typeof shell.errexit === 'function') {
+    shell.errexit(true);
+  } else {
+    debug(
+      'command-stream did not expose shell.errexit; $ keeps resolve-on-exit semantics'
+    );
+  }
+
+  return commandStream;
 }
 
 /**
  * Load `lino-arguments` with `makeConfig` guaranteed to be callable.
  *
- * @param {(name: string) => Promise<unknown>} [use] pre-loaded use-m function
+ * @param {(name: string) => Promise<unknown>} [use] injected module loader
  * @returns {Promise<Record<string, unknown>>} lino-arguments exports
  */
 export function loadLinoArguments(use) {

@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'test-anywhere';
 
-// Emulate command-stream's resolved nonzero results without network, git
-// mutations, or package installs. Deno's CI tests do not allow subprocesses.
+// Model the locked shell's errexit behavior without mutating Git or calling npm.
 const canSpawn = typeof Deno === 'undefined';
 const mockLoader = `
+import { writeFileSync } from 'node:fs';
 export async function loadCommandStream() {
   return { $: (strings, ...values) => {
     const command = strings.reduce((text, part, index) =>
@@ -24,6 +24,10 @@ export async function loadCommandStream() {
       stdout: command.includes('status --porcelain') ? ' M package.json' : 'head',
       stderr: '',
     };
+    if (result.code) throw new Error('exit 1');
+    if (process.env.FAIL_COMMAND === 'change-lock') {
+      writeFileSync(process.env.FIXTURE_LOCK, '{}');
+    }
     const stream = Promise.resolve(result);
     stream.run = () => stream;
     return stream;
@@ -44,14 +48,28 @@ function runFixture(script, failCommand, mode = 'changeset', jsRoot = '.') {
       'js-paths.mjs',
       'bootstrap-dependencies.mjs',
       'debug-print.mjs',
+      'version-lock.mjs',
+      'github-actions-log.mjs',
+      'check-staged-formatting.mjs',
+      'run-command.mjs',
+      'release-metadata.mjs',
     ]) {
       copyFileSync(`scripts/${name}`, join(scripts, name));
     }
     writeFileSync(join(scripts, 'use-module.mjs'), mockLoader);
+    writeFileSync(
+      join(scripts, 'release-publication.mjs'),
+      'export const assertValidatedRelease = () => Promise.resolve();'
+    );
     mkdirSync(join(root, jsRoot), { recursive: true });
     writeFileSync(
       join(root, jsRoot, 'package.json'),
       JSON.stringify({ name: 'fixture', version: '1.0.0' })
+    );
+    const pkg = { name: 'fixture', version: '1.0.0' };
+    writeFileSync(
+      join(root, jsRoot, 'package-lock.json'),
+      JSON.stringify({ ...pkg, lockfileVersion: 3, packages: { '': pkg } })
     );
     return spawnSync(
       process.execPath,
@@ -59,7 +77,12 @@ function runFixture(script, failCommand, mode = 'changeset', jsRoot = '.') {
       {
         cwd: root,
         encoding: 'utf8',
-        env: { ...process.env, FAIL_COMMAND: failCommand, VERSION_MODE: mode },
+        env: {
+          ...process.env,
+          FAIL_COMMAND: failCommand,
+          FIXTURE_LOCK: join(root, jsRoot, 'package-lock.json'),
+          VERSION_MODE: mode,
+        },
       }
     );
   } finally {
@@ -73,7 +96,7 @@ describe('version command failures', () => {
       it(`stops after changeset fails in ${jsRoot}`, () => {
         const result = runFixture(
           'changeset-version.mjs',
-          'npx changeset version',
+          'npx --no-install changeset version',
           'changeset',
           jsRoot
         );
@@ -85,12 +108,12 @@ describe('version command failures', () => {
       it(`fails when lockfile synchronization fails in ${jsRoot}`, () => {
         const result = runFixture(
           'changeset-version.mjs',
-          'npm install',
+          'change-lock',
           'changeset',
           jsRoot
         );
         expect(result.stdout).toContain(
-          `COMMAND: ${jsRoot === '.' ? '' : `cd ${jsRoot} && `}npx changeset version`
+          `COMMAND: ${jsRoot === '.' ? '' : `cd ${jsRoot} && `}npx --no-install changeset version`
         );
         expect(result.status).toBe(1);
         expect(result.stdout).not.toContain('Version bump complete');

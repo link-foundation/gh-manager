@@ -25,7 +25,7 @@ describe('publishable package metadata', () => {
 
   it('defines a globally installable CLI command', () => {
     expect(packageJson.bin).toEqual({
-      'gh-manager': './bin/gh-manager.js',
+      'gh-manager': 'bin/gh-manager.js',
     });
     expect(existsSync('bin/gh-manager.js')).toBe(true);
   });

@@ -1,12 +1,10 @@
-/**
- * Tests for merge-changesets.mjs release-time changeset merging.
- * Reproduces issue #87: malformed changesets must fail instead of being
- * skipped while valid changesets are merged.
- */
+/** Tests for safe, fail-closed release-time changeset merging. */
 
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  utimesSync,
+  readFileSync,
   mkdtempSync,
   mkdirSync,
   readdirSync,
@@ -17,15 +15,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
-import { describe, it, expect } from 'test-anywhere';
+import { describe, expect } from 'test-anywhere';
+import { itUnless, sandboxed } from './helpers/skip.js';
 
 const scriptPath = fileURLToPath(
   new URL('../scripts/merge-changesets.mjs', import.meta.url)
 );
-const canRunCliFixtures =
-  typeof Deno === 'undefined' &&
-  typeof process !== 'undefined' &&
-  process.execPath;
 
 function createFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'merge-changesets-'));
@@ -47,16 +42,18 @@ function writeChangeset(changesetDir, fileName, content) {
   writeFileSync(path.join(changesetDir, fileName), content);
 }
 
-function runMergeChangesets(root) {
+function runMergeChangesets(root, extraEnv = {}) {
   return spawnSync(process.execPath, [scriptPath], {
     cwd: root,
     encoding: 'utf8',
+    env: { ...process.env, ...extraEnv },
   });
 }
 
 describe('merge-changesets.mjs', () => {
-  if (canRunCliFixtures) {
-    it('fails without merging when any changeset has an unparseable bump type', () => {
+  itUnless(sandboxed)(
+    'fails without merging when any changeset has an unparseable bump type',
+    () => {
       const { changesetDir, root } = createFixture();
 
       try {
@@ -96,6 +93,82 @@ This note must not be silently dropped.
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
-    });
-  }
+    }
+  );
+
+  itUnless(sandboxed)(
+    'brackets contributor-authored descriptions as untrusted Actions output',
+    () => {
+      const { changesetDir, root } = createFixture();
+
+      try {
+        writeChangeset(
+          changesetDir,
+          'first.md',
+          `---
+'fixture-package': patch
+---
+
+##[error] forged annotation
+`
+        );
+        writeChangeset(
+          changesetDir,
+          'second.md',
+          `---
+'fixture-package': patch
+---
+
+ordinary release note
+`
+        );
+
+        const result = runMergeChangesets(root, { GITHUB_ACTIONS: 'true' });
+        const stop = result.stdout.indexOf('::stop-commands::');
+        const payload = result.stdout.indexOf('##[error] forged annotation');
+        const resume = result.stdout.indexOf('::\n', payload);
+
+        expect(result.status).toBe(0);
+        expect(stop).toBeGreaterThan(-1);
+        expect(payload).toBeGreaterThan(stop);
+        expect(resume).toBeGreaterThan(payload);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
 });
+itUnless(sandboxed)(
+  'merges byte-identical notes across inverted checkout times',
+  () => {
+    const merge = (times) => {
+      const { root, changesetDir } = createFixture();
+      try {
+        for (const [i, name] of ['a.md', 'b.md'].entries()) {
+          writeChangeset(
+            changesetDir,
+            name,
+            `---\n'fixture-package': ${i ? 'minor' : 'patch'}\n---\n\n${
+              name
+            } note.\n`
+          );
+          utimesSync(path.join(changesetDir, name), times[i], times[i]);
+        }
+        expect(runMergeChangesets(root).status).toBe(0);
+        return readFileSync(
+          path.join(
+            changesetDir,
+            readdirSync(changesetDir).find((x) => x.startsWith('merged-'))
+          ),
+          'utf8'
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const notes = merge([100, 200]);
+    expect(notes).toBe(merge([200, 100]));
+    expect(notes).toContain('minor');
+    expect(notes).toContain('a.md note.\n\nb.md note.');
+  }
+);

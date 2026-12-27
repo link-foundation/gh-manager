@@ -65,7 +65,7 @@ describe('buildPackageVersionUrl', () => {
 describe('checkNpmVersion', () => {
   it('reports a published version as available', async () => {
     const result = await checkNpmVersion('react', '1.0.0', {
-      fetchFn: async () => response(200, { version: '1.0.0' }),
+      fetchFn: async () => response(200, { name: 'react', version: '1.0.0' }),
       registryUrl: REGISTRY,
     });
 
@@ -79,7 +79,7 @@ describe('checkNpmVersion', () => {
     await checkNpmVersion('react', '1.0.0', {
       fetchFn: async (url, init) => {
         seen = init;
-        return response(200, { version: '1.0.0' });
+        return response(200, { name: 'react', version: '1.0.0' });
       },
       registryUrl: REGISTRY,
     });
@@ -95,11 +95,12 @@ describe('checkNpmVersion', () => {
       registryUrl: REGISTRY,
     });
 
-    expect(result).toEqual({
+    expect(result.url).toContain(`${REGISTRY}/react/999.0.0?cache-bust=`);
+    expect({ ...result, url: 'fresh registry URL' }).toEqual({
       available: false,
       status: 'not-published',
       httpStatus: 404,
-      url: `${REGISTRY}/react/999.0.0`,
+      url: 'fresh registry URL',
     });
   });
 
@@ -135,22 +136,22 @@ describe('checkNpmVersion', () => {
 
     expect(result.status).toBe('unknown');
     expect(result.error).toBe('getaddrinfo EAI_AGAIN registry.npmjs.org');
-    expect(result.url).toBe(`${REGISTRY}/react/1.0.0`);
+    expect(result.url).toContain(`${REGISTRY}/react/1.0.0?cache-bust=`);
   });
 
-  it('reports a version mismatch as ok but unavailable', async () => {
+  it('reports a version mismatch as unknown', async () => {
     const result = await checkNpmVersion('react', '1.0.0', {
-      fetchFn: async () => response(200, { version: '1.0.1' }),
+      fetchFn: async () => response(200, { name: 'react', version: '1.0.1' }),
       registryUrl: REGISTRY,
     });
 
     expect(result.available).toBe(false);
-    expect(result.status).toBe('ok');
+    expect(result.status).toBe('unknown');
   });
 
   it('reports an invalid package name as unknown', async () => {
     const result = await checkNpmVersion('', '1.0.0', {
-      fetchFn: async () => response(200, { version: '1.0.0' }),
+      fetchFn: async () => response(200, { name: 'react', version: '1.0.0' }),
       registryUrl: REGISTRY,
     });
 

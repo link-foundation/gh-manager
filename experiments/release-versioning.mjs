@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Run the real release command in a disposable package. --without-deno
-// checks the missing-runtime failure; the default verifies lockfile synchronization.
+// verifies that npm can synchronize versions without a Deno executable.
 import {
   cpSync,
   existsSync,
@@ -39,30 +39,19 @@ try {
       .filter((entry) => !existsSync(join(entry, 'deno')))
       .join(delimiter);
   }
-  const command = withoutDeno ? process.execPath : 'npm';
-  const args = withoutDeno
-    ? [resolve('node_modules/@changesets/cli/bin.js'), 'version']
-    : ['run', 'changeset:version'];
-  const result = await runCommand(command, args, {
+  const result = await runCommand('npm', ['run', 'changeset:version'], {
     cwd: root,
     env,
   });
-  if (withoutDeno) {
-    assert.notEqual(result.code, 0);
-    assert.match(result.stdout + result.stderr, /spawn deno ENOENT/);
-    assert.doesNotMatch(result.stdout, /Version bump complete/);
-    console.log('Confirmed missing Deno fails the release command.');
-  } else {
-    assert.equal(result.code, 0);
-    const version = readJson('package.json').version;
-    assert.notEqual(version, oldVersion);
-    const lock = readJson('package-lock.json');
-    assert.equal(lock.version, version);
-    assert.equal(lock.packages[''].version, version);
-    console.log(
-      `Verified version bump ${oldVersion} -> ${version} and synchronized npm lockfile.`
-    );
-  }
+  assert.equal(result.code, 0);
+  const version = readJson('package.json').version;
+  assert.notEqual(version, oldVersion);
+  const lock = readJson('package-lock.json');
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  console.log(
+    `Verified version bump ${oldVersion} -> ${version} and synchronized npm lockfile.`
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

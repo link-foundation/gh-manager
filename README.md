@@ -879,7 +879,8 @@ bun test --timeout 30000
 
 # Or with other runtimes:
 npm test
-deno test --allow-read --allow-write --allow-env
+npm ci --ignore-scripts
+deno test -A --frozen
 
 # Lint code
 bun run lint
@@ -956,7 +957,7 @@ While `package.json` is the source of truth for dependencies, any of these work:
 - **npm**: Uses `package-lock.json`
 - **yarn**: Uses `yarn.lock`
 - **pnpm**: Uses `pnpm-lock.yaml`
-- **deno**: Uses `deno.json` for configuration
+- **deno**: Uses the audited module tree from `npm ci` in manual mode via `deno.json`
 
 Note: `package-lock.json` is not committed by default to allow any package manager.
 

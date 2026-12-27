@@ -1,5 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { itUnless, sandboxed, noPosixShell } from './helpers/skip.js';
+import assert from 'node:assert/strict';
+import { checkNpmVersion } from '../scripts/wait-for-npm.mjs';
 import { describe, it, expect } from 'test-anywhere';
-import { readFileSync } from 'node:fs';
 
 import {
   buildPackageMetadataUrl,
@@ -25,39 +31,47 @@ describe('npm registry package version checks', () => {
   });
 
   it('returns true when package metadata contains the requested version', async () => {
+    let request;
     const isPublished = await isPackageVersionPublished(
       '@scope/real-package',
       '1.2.3',
       {
-        fetchFn: async () =>
-          jsonResponse(200, {
-            versions: {
-              '1.2.3': {},
-            },
-          }),
+        fetchFn: async (url, options) => {
+          request = { url, options };
+          return jsonResponse(200, {
+            name: '@scope/real-package',
+            version: '1.2.3',
+          });
+        },
       }
     );
 
     expect(isPublished).toBe(true);
+    expect(request.url).toContain('@scope%2Freal-package/1.2.3?cache-bust=');
+    expect(request.options.headers['cache-control']).toBe('no-cache');
   });
 
-  it('returns false for missing versions without throwing', async () => {
-    const isPublished = await isPackageVersionPublished(
-      '@scope/real-package',
-      '9.9.9',
-      {
-        fetchFn: async () =>
-          jsonResponse(200, {
-            versions: {
-              '1.2.3': {},
-            },
-          }),
-      }
-    );
-
-    expect(isPublished).toBe(false);
+  it('rejects missing, malformed and mismatched identities', async () => {
+    for (const body of [
+      null,
+      {},
+      { version: '1' },
+      { name: 'other', version: '1' },
+      { name: 'pkg', version: '2' },
+      'bad',
+    ]) {
+      const fetchFn = async (url, { signal }) => {
+        assert.ok(signal);
+        return body === 'bad'
+          ? new globalThis.Response('{')
+          : globalThis.Response.json(body);
+      };
+      await assert.rejects(isPackageVersionPublished('pkg', '1', { fetchFn }));
+      expect((await checkNpmVersion('pkg', '1', { fetchFn })).status).toBe(
+        'unknown'
+      );
+    }
   });
-
   it('treats package 404 as an expected unpublished result', async () => {
     const isPublished = await isPackageVersionPublished(
       '@scope/missing-package',
@@ -97,3 +111,74 @@ describe('release npm registry usage', () => {
     expect(releaseCheckScript).not.toContain('npm view');
   });
 });
+
+itUnless(sandboxed, noPosixShell)(
+  'installs the packed CLI offline and prints help',
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cli-pack-'));
+    try {
+      const options = { encoding: 'utf8', stdio: 'pipe' };
+      const archive = execFileSync(
+        'npm',
+        [
+          'pack',
+          '--offline',
+          '--silent',
+          '--ignore-scripts',
+          '--pack-destination',
+          cwd,
+        ],
+        options
+      ).trim();
+      // npm ci has cached the locked tarballs, but a fresh runner has no
+      // registry metadata for an unconstrained npm install --offline.
+      const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+      const { name, version, dependencies, bin } = lock.packages[''];
+      const resolved = `file:${archive}`;
+      const consumer = {
+        overrides: JSON.parse(readFileSync('package.json', 'utf8')).overrides,
+        name: 'consumer',
+        version: '1.0.0',
+        dependencies: { [name]: resolved },
+      };
+      lock.packages[''] = consumer;
+      lock.packages[`node_modules/${name}`] = {
+        version,
+        resolved,
+        dependencies,
+        bin,
+      };
+      writeFileSync(join(cwd, 'package.json'), JSON.stringify(consumer));
+      writeFileSync(
+        join(cwd, 'package-lock.json'),
+        JSON.stringify({
+          ...lock,
+          name: consumer.name,
+          version: consumer.version,
+        })
+      );
+      execFileSync(
+        'npm',
+        [
+          'ci',
+          '--offline',
+          '--omit=dev',
+          '--no-audit',
+          '--no-fund',
+          '--ignore-scripts',
+        ],
+        { ...options, cwd }
+      );
+      assert.match(
+        execFileSync(
+          join(cwd, 'node_modules', '.bin', 'gh-manager'),
+          ['--help'],
+          options
+        ),
+        /Usage: gh-manager/
+      );
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+);

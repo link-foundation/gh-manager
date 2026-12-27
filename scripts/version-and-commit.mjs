@@ -11,25 +11,30 @@
  * - Environment: JS_ROOT=<path>
  *
  * Uses link-foundation libraries:
- * - use-m: Dynamic package loading without package.json dependencies
+ * - Lockfile-installed command-stream and lino-arguments helpers
  * - command-stream: Modern shell command execution with streaming support
  * - lino-arguments: Unified configuration from CLI args, env vars, and .lenv files
  */
 
-import { readFileSync, appendFileSync, readdirSync } from 'fs';
+import { readFileSync, appendFileSync } from 'fs';
 
 import {
   getJsRoot,
   getPackageJsonPath,
-  getChangesetDir,
   needsCd,
   parseJsRootConfig,
 } from './js-paths.mjs';
 import { bootstrapDependencies } from './bootstrap-dependencies.mjs';
 import { loadCommandStream, loadLinoArguments } from './use-module.mjs';
+import { printUntrusted } from './github-actions-log.mjs';
+import { checkStagedFormatting } from './check-staged-formatting.mjs';
+import { runStrict } from './run-command.mjs';
+import { captureVersionTree, syncVersionLock } from './version-lock.mjs';
+import { stageReleaseMetadata } from './release-metadata.mjs';
+import { assertValidatedRelease } from './release-publication.mjs';
 
 // Import link-foundation libraries
-// Loaded through bootstrapDependencies: when the use-m CDN is unreachable,
+// Loaded through bootstrapDependencies: when installed helpers are unavailable,
 // this script reports the failure and writes its outputs, and the process
 // does not die inside module initialisation.
 const [{ $ }, { makeConfig }] = await bootstrapDependencies(
@@ -75,9 +80,10 @@ const jsRoot = getJsRoot({ jsRoot: jsRootConfig, verbose: true });
 console.log('Parsed configuration:', {
   mode,
   bumpType,
-  description: description || '(none)',
   jsRoot,
 });
+console.log('Description:');
+printUntrusted(description || '(none)');
 
 // Detect if positional arguments were used (common mistake)
 const args = process.argv.slice(2);
@@ -142,19 +148,6 @@ function setOutput(key, value) {
 }
 
 /**
- * Count changeset files (excluding README.md)
- */
-function countChangesets() {
-  try {
-    const changesetDir = getChangesetDir({ jsRoot });
-    const files = readdirSync(changesetDir);
-    return files.filter((f) => f.endsWith('.md') && f !== 'README.md').length;
-  } catch {
-    return 0;
-  }
-}
-
-/**
  * Get package version
  * @param {string} source - 'local' or 'remote'
  */
@@ -171,6 +164,8 @@ async function getVersion(source = 'local') {
 
 async function main() {
   try {
+    await assertValidatedRelease({ jsRoot });
+
     // Configure git
     // The 41898282+ prefix is what links the commit to the github-actions[bot]
     // account. Without it the commit is "unattributed", and a ruleset with
@@ -197,63 +192,61 @@ async function main() {
       );
       console.log('This may indicate a previous attempt partially succeeded.');
 
-      // Check if the remote version is already the expected bump
+      // A rerun may recover an already-pushed version-only child. Source or
+      // dependency changes require a new validation run on the current main.
+      try {
+        await assertValidatedRelease({
+          parentSha: process.env.GITHUB_SHA,
+          headRef: 'origin/main',
+          jsRoot,
+        });
+      } catch (error) {
+        throw new Error(
+          'Remote main changed after validation; rerun CI on current main.',
+          {
+            cause: error,
+          }
+        );
+      }
       const remoteVersion = await getVersion('remote');
       console.log(`Remote version: ${remoteVersion}`);
-
-      // Check if there are changesets to process
-      const changesetCount = countChangesets();
-
-      if (changesetCount === 0) {
-        console.log('No changesets to process and remote has advanced.');
-        console.log(
-          'Assuming version bump was already completed in a previous attempt.'
-        );
-        setOutput('version_committed', 'false');
-        setOutput('already_released', 'true');
-        setOutput('new_version', remoteVersion);
-        return;
-      } else {
-        console.log('Rebasing on remote main to incorporate changes...');
-        await $`git rebase origin/main`;
-      }
+      await $`git merge --ff-only origin/main`;
+      setOutput('version_committed', 'false');
+      setOutput('already_released', 'true');
+      setOutput('new_version', remoteVersion);
+      return;
     }
 
     // Get current version before bump
     const oldVersion = await getVersion();
     console.log(`Current version: ${oldVersion}`);
+    const validatedVersionTree = captureVersionTree(jsRoot);
 
-    let versionResult;
     if (mode === 'instant') {
       console.log('Running instant version bump...');
       // Run instant version bump script
       // Pass --js-root to ensure consistent path handling
       // Rely on command-stream's auto-quoting for proper argument handling
       if (description) {
-        versionResult =
-          await $`node scripts/instant-version-bump.mjs --bump-type ${bumpType} --description ${description} --js-root ${jsRoot}`.run();
+        await $`node scripts/instant-version-bump.mjs --bump-type ${bumpType} --description ${description} --js-root ${jsRoot}`;
       } else {
-        versionResult =
-          await $`node scripts/instant-version-bump.mjs --bump-type ${bumpType} --js-root ${jsRoot}`.run();
+        await $`node scripts/instant-version-bump.mjs --bump-type ${bumpType} --js-root ${jsRoot}`;
       }
     } else {
+      await $`node scripts/merge-changesets.mjs --js-root ${jsRoot}`;
       console.log('Running changeset version...');
       // Run changeset version to bump versions and update CHANGELOG
       // IMPORTANT: cd is a virtual command that calls process.chdir(), so we restore after
       if (needsCd({ jsRoot })) {
-        versionResult =
-          await $`cd ${jsRoot} && npm run changeset:version`.run();
+        await $`cd ${jsRoot} && npm run changeset:version`;
         process.chdir(originalCwd);
       } else {
-        versionResult = await $`npm run changeset:version`.run();
+        await $`npm run changeset:version`;
       }
     }
 
-    if (versionResult.code !== 0) {
-      throw new Error(`Versioning failed (exit ${versionResult.code})`);
-    }
-
     // Get new version after bump
+    syncVersionLock(jsRoot, validatedVersionTree);
     const newVersion = await getVersion();
     console.log(`New version: ${newVersion}`);
     setOutput('new_version', newVersion);
@@ -265,30 +258,25 @@ async function main() {
     if (status) {
       console.log('Changes detected, committing...');
 
-      // Stage all changes (package.json, package-lock.json, CHANGELOG.md, deleted changesets)
-      await $`git add -A`;
+      // Only release metadata may enter this commit.
+      await stageReleaseMetadata();
+
+      // A failure here aborts the release before anything is written.
+      await checkStagedFormatting();
 
       // Commit with version number as message
-      const commitMessage = newVersion;
-      const escapedMessage = commitMessage.replace(/"/g, '\\"');
-      await $`git commit -m "${escapedMessage}"`;
+      await runStrict('git', ['commit', '-m', newVersion]);
 
-      // Push directly to main, rebasing and retrying if another main writer won
-      // the race between this commit and the push, and landing the commit
-      // through a pull request when a repository ruleset declines direct
-      // pushes to main (link-foundation/js-ai-driven-development-pipeline-template#143).
-      //
-      // command-stream's `$` resolves (it does not throw) on a non-zero exit
-      // code, so the exit code is checked explicitly: reporting
-      // version_committed=true for a push that never landed would let the
-      // publish job work from a version that exists only in the runner.
-      const pushResult =
-        await $`node scripts/push-main-with-rebase-retry.mjs origin main --label ${newVersion}`.run(
+      // Push directly with bounded recovery for the attested metadata commit.
+      // Source races and permanent rules fail before publication.
+      try {
+        await $`node scripts/push-main-with-rebase-retry.mjs origin main --label ${newVersion} --release-parent ${process.env.GITHUB_SHA}`.run(
           { capture: true, mirror: true }
         );
-      if (pushResult.code !== 0) {
+      } catch (error) {
         throw new Error(
-          `Failed to push version ${newVersion} to main (exit ${pushResult.code})`
+          `Failed to push version ${newVersion} to main: ${error.message}`,
+          { cause: error }
         );
       }
 

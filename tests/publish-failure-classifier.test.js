@@ -68,13 +68,12 @@ describe('publish failure classifier', () => {
     }
   });
 
-  it('builds actionable guidance naming the package and browser bootstrap command', () => {
+  it('builds actionable guidance naming the package and the bootstrap token', () => {
     const guidance = buildAuthFailureGuidance('@scope/pkg');
 
     expect(guidance).toContain('@scope/pkg');
-    expect(guidance).not.toContain('NPM_TOKEN');
-    expect(guidance).toContain('package-registry-manager setup');
-    expect(guidance).not.toContain('NODE_AUTH_TOKEN');
+    expect(guidance).toContain('NPM_TOKEN');
+    expect(guidance).toContain('NODE_AUTH_TOKEN');
     expect(guidance.toLowerCase()).toContain('trusted publish');
     expect(guidance).toContain('https://docs.npmjs.com/trusted-publishers');
   });

@@ -14,6 +14,10 @@
  *
  * Environment variables:
  *   - LYCHEE_OUTPUT: Path to lychee markdown output file (default: lychee/out.md)
+ *   - RECOVERED_URLS: Path to a file listing URLs the re-check
+ *     (scripts/recheck-broken-links.mjs) found healthy after lychee got no
+ *     answer (default: lychee/recovered.txt). Listed URLs are skipped; a
+ *     missing file skips nothing.
  *
  * GitHub Actions outputs:
  *   - all_archived: 'true' if all broken links have a web archive version
@@ -24,9 +28,16 @@
  *        error that has no http(s) URL to look up (missing local file, ...)
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import { readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import {
+  extractErrorsSection,
+  REPORT_LINK,
+  reportLink,
+  validateLycheeReport,
+} from './lychee-report.mjs';
 
 const WAYBACK_API = 'https://archive.org/wayback/available?url=';
 
@@ -52,27 +63,10 @@ function setOutput(name, value) {
  * lychee versions, hand-written fixtures) are parsed in full.
  *
  * @param {string} content - The markdown content from lychee
+ * @param {string} kind - Failure section name; defaults to Errors
  * @returns {string} The errors section, or the whole document when there is none
  */
-export function extractErrorsSection(content) {
-  const lines = content.split('\n');
-  const start = lines.findIndex((line) =>
-    /^#+\s+Errors per input\s*$/.test(line)
-  );
-  if (start === -1) {
-    return content;
-  }
-  const heading = /^(#+)\s/.exec(lines[start])[1].length;
-  const section = [];
-  for (const line of lines.slice(start + 1)) {
-    const next = /^(#+)\s/.exec(line);
-    if (next && next[1].length <= heading) {
-      break; // a sibling or parent heading ends the errors section
-    }
-    section.push(line);
-  }
-  return section.join('\n');
-}
+export { extractErrorsSection } from './lychee-report.mjs';
 
 /**
  * Extract broken links from lychee markdown output.
@@ -85,7 +79,10 @@ export function extractErrorsSection(content) {
  *   unresolvable root-relative links, ...)
  */
 export function extractBrokenLinks(content) {
-  const section = extractErrorsSection(content);
+  const section = [
+    extractErrorsSection(content),
+    extractErrorsSection(content, 'Timeouts'),
+  ].join('\n');
   const urls = [];
   const others = [];
 
@@ -93,11 +90,13 @@ export function extractBrokenLinks(content) {
   // anchors the match. Any link shape then qualifies, including the non-HTTP
   // failures (a missing local file, an unresolvable root-relative link) that
   // the Wayback Machine cannot answer.
-  const entryPattern =
-    /^\s*(?:\*|-)\s+\[(?:4\d\d|5\d\d|ERROR|TIMEOUT|UNKNOWN)\]\s+<?([^\s>|)]+)>?/gim;
+  const entryPattern = new RegExp(
+    String.raw`^[ \t]*(?:\*|-)[ \t]+\[(?:4\d\d|5\d\d|ERROR|TIMEOUT|UNKNOWN)\][ \t]+${REPORT_LINK}`,
+    'gim'
+  );
   let match;
   while ((match = entryPattern.exec(section)) !== null) {
-    const link = match[1].trim().replace(/[.,;!?]+$/, '');
+    const link = reportLink(match[1], match[2]);
     if (!link) {
       continue;
     }
@@ -123,52 +122,134 @@ export function extractBrokenUrls(content) {
 }
 
 /**
- * Check if a URL has an archived version in the Wayback Machine
- * Uses the Wayback Machine Availability API:
- * https://archive.org/help/wayback_api.php
- * @param {string} url - The URL to check
- * @returns {Promise<{available: boolean, archiveUrl: string|null, timestamp: string|null}>}
+ * Drop URLs the re-check found healthy. A URL that never answered lychee but
+ * answers the re-check is not a broken link; keeping it in this report would
+ * send a healthy URL to the Wayback Machine and fail the job on it.
+ * @param {string[]} urls - Broken http(s) URLs extracted from the lychee report
+ * @param {string} recoveredText - Contents of the recheck output file, one URL per line
+ * @returns {{remaining: string[], recovered: string[]}}
  */
-async function checkWaybackMachine(url) {
-  const apiUrl = `${WAYBACK_API}${encodeURIComponent(url)}`;
+export function splitRecoveredUrls(urls, recoveredText) {
+  const recoveredSet = new Set(
+    (recoveredText || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  );
 
+  return {
+    remaining: urls.filter((url) => !recoveredSet.has(url)),
+    recovered: urls.filter((url) => recoveredSet.has(url)),
+  };
+}
+
+const NOT_ARCHIVED = { available: false, archiveUrl: null, timestamp: null };
+
+function parseWaybackSnapshot(data) {
+  const snapshots = data?.archived_snapshots;
+  if (!snapshots || typeof snapshots !== 'object' || Array.isArray(snapshots)) {
+    throw new Error('unreadable answer: missing archived_snapshots');
+  }
+  const snapshot = snapshots.closest;
+  if (snapshot?.available === true) {
+    if (
+      typeof snapshot.url !== 'string' ||
+      !/^https?:\/\//.test(snapshot.url) ||
+      typeof snapshot.timestamp !== 'string'
+    ) {
+      throw new Error('unreadable answer: invalid snapshot');
+    }
+    return {
+      available: true,
+      archiveUrl: snapshot.url.replace(/^http:\/\//, 'https://'),
+      timestamp: snapshot.timestamp,
+    };
+  }
+  if (Object.keys(snapshots).length === 0 || snapshot?.available === false) {
+    return { ...NOT_ARCHIVED };
+  }
+  throw new Error('unreadable answer: invalid archived_snapshots');
+}
+
+async function fetchWaybackSnapshot(apiUrl, { fetchImpl, timeoutMs }) {
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), 10000);
-
+  const timer = globalThis.setTimeout(
+    () => controller.abort(new Error(`Timed out after ${timeoutMs}ms`)),
+    timeoutMs
+  );
   try {
-    const response = await fetch(apiUrl, {
+    const response = await fetchImpl(apiUrl, {
       headers: {
         'User-Agent': 'broken-link-checker/1.0 (GitHub Actions CI)',
       },
       signal: controller.signal,
     });
-
+    if (response.status === 429 || response.status >= 500) {
+      throw new Error(`HTTP ${response.status}`);
+    }
     if (!response.ok) {
-      console.warn(`  Wayback API returned ${response.status} for ${url}`);
-      return { available: false, archiveUrl: null, timestamp: null };
+      return { ...NOT_ARCHIVED, error: `HTTP ${response.status}` };
     }
-
-    const data = await response.json();
-
-    if (data.archived_snapshots?.closest?.available === true) {
-      const snapshot = data.archived_snapshots.closest;
-      const archiveUrl = snapshot.url.replace(/^http:\/\//, 'https://');
-      return {
-        available: true,
-        archiveUrl,
-        timestamp: snapshot.timestamp,
-      };
-    }
-
-    return { available: false, archiveUrl: null, timestamp: null };
+    return parseWaybackSnapshot(await response.json());
   } catch (error) {
-    console.warn(
-      `  Failed to check Wayback Machine for ${url}: ${error.message}`
-    );
-    return { available: false, archiveUrl: null, timestamp: null };
+    const reason = controller.signal.aborted ? controller.signal.reason : error;
+    const cause = reason.cause?.code ?? reason.cause?.message;
+    throw new Error(cause ? `${reason.message}: ${cause}` : reason.message, {
+      cause: error,
+    });
   } finally {
-    globalThis.clearTimeout(timeoutId);
+    globalThis.clearTimeout(timer);
   }
+}
+
+function validateLookupOptions({ attempts, timeoutMs, delayMs }) {
+  if (
+    !Number.isInteger(attempts) ||
+    attempts < 1 ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0 ||
+    !Number.isFinite(delayMs) ||
+    delayMs < 0
+  ) {
+    throw new RangeError(
+      'Wayback attempts and timeout must be positive; delay must be nonnegative'
+    );
+  }
+}
+
+/**
+ * Check the availability API with bounded retries for transient lookup failures.
+ * Empty snapshots confirm absence; exhausted lookups return an error instead.
+ * @param {string} url - The URL to check
+ * @returns {Promise<{available: boolean, archiveUrl: string|null, timestamp: string|null, error?: string}>}
+ */
+export async function checkWaybackMachine(
+  url,
+  {
+    fetchImpl = fetch,
+    attempts = 3,
+    delayMs = 2000,
+    timeoutMs = 10000,
+    sleep: wait = sleep,
+  } = {}
+) {
+  validateLookupOptions({ attempts, timeoutMs, delayMs });
+  const apiUrl = `${WAYBACK_API}${encodeURIComponent(url)}`;
+  let failure;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) {
+      console.log(
+        `  Retrying Wayback lookup (attempt ${attempt}/${attempts}) after: ${failure}`
+      );
+      await wait(delayMs * 2 ** (attempt - 2));
+    }
+    try {
+      return await fetchWaybackSnapshot(apiUrl, { fetchImpl, timeoutMs });
+    } catch (error) {
+      failure = error.message;
+    }
+  }
+  return { ...NOT_ARCHIVED, error: `${failure} (after ${attempts} attempts)` };
 }
 
 /**
@@ -275,24 +356,82 @@ function reportUnarchivedUrls(withoutArchive) {
   }
 }
 
-/**
- * Main function
- */
-async function main() {
-  const lycheeOutput = process.env.LYCHEE_OUTPUT || 'lychee/out.md';
+function reportLookupSummary({
+  withArchive,
+  withoutArchive,
+  lookupFailures,
+  unarchivableLinks,
+}) {
+  console.log('\n=== Web Archive Check Summary ===\n');
 
-  console.log('=== Web Archive Fallback Check ===\n');
-  console.log(`Reading lychee output from: ${lycheeOutput}\n`);
+  reportArchivedLinks(withArchive);
+  reportUnarchivedUrls(withoutArchive);
+  for (const { url, error } of lookupFailures) {
+    console.log(
+      `::error title=Broken link - Web Archive lookup failed::${url}: ${error}\n` +
+        'Re-run the job or check the Wayback Machine manually when the service recovers.\n' +
+        'The lookup did not establish whether an archived version exists.'
+    );
+  }
 
+  const allArchived =
+    withoutArchive.length === 0 &&
+    unarchivableLinks.length === 0 &&
+    lookupFailures.length === 0;
+  setOutput('all_archived', allArchived ? 'true' : 'false');
+
+  if (!allArchived) {
+    if (withoutArchive.length || unarchivableLinks.length) {
+      console.log(
+        '\nAction required: Fix or remove the confirmed broken links listed above.'
+      );
+    }
+    console.log(
+      'For links with Web Archive versions, you can replace them with the suggested archive.org URLs.'
+    );
+    return 1;
+  } else {
+    console.log(
+      '\nAll broken links have Web Archive versions. Consider replacing them with the suggested archive.org URLs.'
+    );
+    return 0;
+  }
+}
+
+function readRequiredReport(lycheeOutput) {
   if (!existsSync(lycheeOutput)) {
-    console.log('No lychee output file found. Skipping web archive check.');
-    setOutput('all_archived', 'true');
-    process.exit(0);
+    throw new Error(`Required lychee report is missing: ${lycheeOutput}`);
   }
 
   const content = readFileSync(lycheeOutput, 'utf-8');
-  const { urls: brokenUrls, others: unarchivableLinks } =
+  const { urls: extractedUrls, others: unarchivableLinks } =
     extractBrokenLinks(content);
+  const checkerFailed =
+    process.env.LYCHEE_EXIT_CODE !== undefined &&
+    process.env.LYCHEE_EXIT_CODE !== '0';
+  const hasFailures = extractedUrls.length + unarchivableLinks.length > 0;
+  validateLycheeReport(content, hasFailures, checkerFailed);
+
+  return { extractedUrls, unarchivableLinks };
+}
+
+async function main() {
+  const lycheeOutput = process.env.LYCHEE_OUTPUT || 'lychee/out.md';
+  console.log('=== Web Archive Fallback Check ===\n');
+  console.log(`Reading lychee output from: ${lycheeOutput}\n`);
+  const { extractedUrls, unarchivableLinks } = readRequiredReport(lycheeOutput);
+  const recoveredFile = process.env.RECOVERED_URLS || 'lychee/recovered.txt';
+  const recoveredText = existsSync(recoveredFile)
+    ? readFileSync(recoveredFile, 'utf-8')
+    : '';
+  const { remaining: brokenUrls, recovered: recheckedHealthy } =
+    splitRecoveredUrls(extractedUrls, recoveredText);
+
+  for (const url of recheckedHealthy) {
+    console.log(
+      `✓ ${url} never answered lychee but answers the re-check -- not broken`
+    );
+  }
 
   reportUnarchivableLinks(unarchivableLinks);
 
@@ -309,12 +448,16 @@ async function main() {
 
   const withArchive = [];
   const withoutArchive = [];
+  const lookupFailures = [];
 
   for (const url of brokenUrls) {
     console.log(`Checking: ${url}`);
     const result = await checkWaybackMachine(url);
 
-    if (result.available) {
+    if (result.error) {
+      console.log(`  ✗ Web Archive lookup failed: ${result.error}`);
+      lookupFailures.push({ url, error: result.error });
+    } else if (result.available) {
       const date = formatTimestamp(result.timestamp);
       console.log(`  ✓ Archived on ${date}: ${result.archiveUrl}`);
       withArchive.push({ url, archiveUrl: result.archiveUrl, date });
@@ -327,29 +470,14 @@ async function main() {
     await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
   }
 
-  console.log('\n=== Web Archive Check Summary ===\n');
-
-  reportArchivedLinks(withArchive);
-  reportUnarchivedUrls(withoutArchive);
-
-  const allArchived =
-    withoutArchive.length === 0 && unarchivableLinks.length === 0;
-  setOutput('all_archived', allArchived ? 'true' : 'false');
-
-  if (!allArchived) {
-    console.log(
-      '\nAction required: Fix or remove the broken links listed above.'
-    );
-    console.log(
-      'For links with Web Archive versions, you can replace them with the suggested archive.org URLs.'
-    );
-    process.exit(1);
-  } else {
-    console.log(
-      '\nAll broken links have Web Archive versions. Consider replacing them with the suggested archive.org URLs.'
-    );
-    process.exit(0);
-  }
+  process.exit(
+    reportLookupSummary({
+      withArchive,
+      withoutArchive,
+      lookupFailures,
+      unarchivableLinks,
+    })
+  );
 }
 
 const isDirectExecution =
@@ -358,6 +486,7 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   main().catch((error) => {
+    setOutput('all_archived', 'false');
     console.error('Unexpected error:', error);
     process.exit(1);
   });

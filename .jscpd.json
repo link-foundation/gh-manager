@@ -3,6 +3,7 @@
   "minLines": 5,
   "ignore": [
     "**/ci-logs/**",
+    "**/dev/log/**",
     "**/node_modules/**",
     "**/build/**",
     "**/dist/**",

@@ -143,12 +143,12 @@ export async function listJobs(request, { repository, runId, attempt }) {
       'GET',
       `/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`
     );
-    const batch = body?.jobs;
-    total ??= body?.total_count;
+    const batch = body.jobs;
+    total ??= body.total_count;
     if (
       !Number.isSafeInteger(total) ||
       total < 0 ||
-      body?.total_count !== total ||
+      body.total_count !== total ||
       !Array.isArray(batch) ||
       batch.length !== Math.min(100, total - jobs.length)
     ) {
