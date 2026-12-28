@@ -49,7 +49,7 @@ env:
 jobs:
   web-build:
     name: Build web app
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-web-build
@@ -104,7 +104,7 @@ jobs:
   pages-prerequisite:
     name: GitHub Pages Prerequisite
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     # check-pages.sh and configure-pages read the Pages API, which answers
     # a request it does not authorise with the same 404 as a disabled site,
@@ -134,7 +134,7 @@ jobs:
     name: Deploy GitHub Pages
     needs: [web-build, pages-prerequisite]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     concurrency:
       group: main-writer-${{ github.repository }}-main
@@ -182,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15-intel","windows-2025"]') }}
+        os: ${{ fromJSON(github.event.action == 'synchronize' && '["ubuntu-26.04"]' || '["ubuntu-26.04","macos-26-intel","windows-2025"]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -238,7 +238,7 @@ jobs:
   android-build:
     name: Build Android app
     if: github.event_name == 'workflow_dispatch' && vars.EXAMPLE_APP_ENABLE_ANDROID_BUILD == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-android-build
@@ -318,7 +318,7 @@ jobs:
   # the current UI. Issue: #62. Implementation: scripts/update-preview-images.mjs.
   preview-tools:
     name: Preview container tools
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
       image: mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 # v1.66.1-noble
     timeout-minutes: 5
@@ -367,7 +367,7 @@ jobs:
   # job in workflows.yml.
   pipeline-status:
     name: Pipeline Status
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-pipeline-status

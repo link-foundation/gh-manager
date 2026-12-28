@@ -19,7 +19,7 @@ env:
 jobs:
   preview-regen:
     name: Regenerate Preview Images
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
       # Keep this release in sync with the playwright version in package-lock.json.
       # Pinned by digest (a mutable tag is arbitrary code execution in a job
