@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'test-anywhere';
 
@@ -20,12 +21,19 @@ const exampleAppWorkflow = readWorkflow('.github/workflows/example-app.yml');
 const zizmorConfig = readFileSync('.github/zizmor.yml', 'utf8');
 
 describe('workflow linting job', () => {
-  it('uses the supported Ubuntu 24.04 label for every Linux job', () => {
+  it('uses the supported Ubuntu 26.04 label for every Linux job', () => {
     const unpinned = activeWorkflows.filter((filePath) =>
-      readWorkflow(filePath).includes('ubuntu-latest')
+      /ubuntu-(?!26\.04\b)/.test(readWorkflow(filePath))
     );
 
     expect(unpinned).toEqual([]);
+  });
+
+  it('keeps the npm setup heredoc terminator flush left after YAML parsing', () => {
+    const action = parse(readWorkflow('.github/actions/setup-npm/action.yml'));
+    const script = action.runs.steps[0].run;
+    expect(script).toContain('GITHUB_PATH');
+    expect(script).toMatch(/^node <<'NODE'\n[\s\S]+\nNODE$/m);
   });
 
   // This job is what reports the shellcheck findings asserted below.

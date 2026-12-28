@@ -5,7 +5,11 @@ runs:
   steps:
     - shell: bash
       run: |
-        if [[ "$(npm --version)" != 12.2.3 ]]; then
-          bash "$GITHUB_WORKSPACE/scripts/run-with-budget-warning.sh" 40 "npm CLI setup" npm install --prefix "$RUNNER_TEMP/project-npm" --ignore-scripts --no-audit --no-fund --no-save npm@12.2.3
-          echo "$RUNNER_TEMP/project-npm/node_modules/.bin" >> "$GITHUB_PATH"
-        fi
+        if [[ "$(npm --version)" == 12.2.3 ]]; then exit 0; fi
+        bash "$GITHUB_WORKSPACE/scripts/run-with-budget-warning.sh" 40 "npm CLI setup" npm install --prefix "$RUNNER_TEMP/project-npm" --ignore-scripts --no-audit --no-fund --no-save npm@12.2.3
+        node <<'NODE'
+        const { RUNNER_TEMP, GITHUB_PATH } = process.env;
+        const bin = require('node:path').join(RUNNER_TEMP, 'project-npm', 'node_modules', '.bin');
+        if (/[\r\n]/.test(bin)) throw new Error('Invalid npm bin path');
+        require('node:fs').appendFileSync(GITHUB_PATH, bin + '\n');
+        NODE
