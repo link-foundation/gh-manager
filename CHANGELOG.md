@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+### Minor Changes
+
+- 8ee3d2f: Select and resume GitHub API actors independently of package owners, check browser and API status separately, and verify actor identity before retrying organization operations with refreshed access.
+
 ## 2.0.1
 
 ### Patch Changes
