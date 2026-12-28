@@ -125,6 +125,7 @@
     }
   },
   "allowScripts": {
-    "node-pty": false
+    "node-pty": false,
+    "better-sqlite3": false
   }
 }
