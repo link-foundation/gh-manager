@@ -36,7 +36,7 @@ describe('CI coverage by event', () => {
       workflow('example-app').jobs['desktop-package'],
     ]) {
       expect(job.strategy.matrix.os).toContain(
-        `github.event.action == 'synchronize' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15-intel","windows-2025"]'`
+        `github.event.action == 'synchronize' && '["ubuntu-26.04"]' || '["ubuntu-26.04","macos-26-intel","windows-2025"]'`
       );
     }
     expect(release.jobs.test.strategy.matrix.runtime).toContain(

@@ -131,9 +131,9 @@ describe('optional Docker Hub publishing workflow', () => {
     const buildJob = getWorkflowJob(releaseWorkflow, 'docker-publish-build');
 
     expect(buildJob).toContain('platform: linux/amd64');
-    expect(buildJob).toContain('runner: ubuntu-24.04');
+    expect(buildJob).toContain('runner: ubuntu-26.04');
     expect(buildJob).toContain('platform: linux/arm64');
-    expect(buildJob).toContain('runner: ubuntu-24.04-arm');
+    expect(buildJob).toContain('runner: ubuntu-26.04-arm');
     expect(buildJob).toContain('runs-on: ${{ matrix.runner }}');
     expect(dockerHubAction).toContain('platforms: ${{ inputs.platform }}');
     expect(dockerHubAction).toContain('push-by-digest=true');

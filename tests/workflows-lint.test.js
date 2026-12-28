@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'test-anywhere';
 
@@ -20,12 +21,19 @@ const exampleAppWorkflow = readWorkflow('.github/workflows/example-app.yml');
 const zizmorConfig = readFileSync('.github/zizmor.yml', 'utf8');
 
 describe('workflow linting job', () => {
-  it('uses the supported Ubuntu 24.04 label for every Linux job', () => {
+  it('uses the supported Ubuntu 26.04 label for every Linux job', () => {
     const unpinned = activeWorkflows.filter((filePath) =>
-      readWorkflow(filePath).includes('ubuntu-latest')
+      /ubuntu-(?!26\.04\b)/.test(readWorkflow(filePath))
     );
 
     expect(unpinned).toEqual([]);
+  });
+
+  it('keeps the npm setup heredoc terminator flush left after YAML parsing', () => {
+    const action = parse(readWorkflow('.github/actions/setup-npm/action.yml'));
+    const script = action.runs.steps[0].run;
+    expect(script).toContain('GITHUB_PATH');
+    expect(script).toMatch(/^node <<'NODE'\n[\s\S]+\nNODE$/m);
   });
 
   // This job is what reports the shellcheck findings asserted below.
@@ -66,7 +74,7 @@ describe('workflow linting job', () => {
 
   // zizmor-action resolves the version from a static table shipped inside
   // the action, and `latest` there is frozen at the version current when
-  // the action was tagged (v0.8.1 -> zizmor 1.30.1). Naming the version
+  // the action was tagged (v0.9.2 -> zizmor 1.33.1). Naming the version
   // keeps the analyser that reproduces a CI finding pinned in the diff.
   it('pins the zizmor version the action installs', () => {
     const zizmorStep = workflowsWorkflow.slice(
@@ -195,12 +203,12 @@ describe('reproducible workflow tooling and runner policy', () => {
     );
     expect(versions.length).toBe(2);
     expect(versions).toEqual([version, version]);
-    expect(workflowsWorkflow).toContain('zizmorcore/zizmor-action@v0.8.1');
-    expect(['1.30.0', '1.30.1']).toContain(version);
+    expect(workflowsWorkflow).toContain('zizmorcore/zizmor-action@v0.9.2');
+    expect(version).toBe('1.33.1');
   });
   it('pins Secretlint 15 and uses the built-in recommended preset', () => {
     const cli = releaseWorkflow.match(/-p secretlint@(\d+\.\d+\.\d+)/)?.[1];
-    expect(cli).toBe('15.4.0');
+    expect(cli).toBe('15.5.0');
     expect(releaseWorkflow).not.toContain('secretlint-rule-preset-recommend@');
     expect(readFileSync('.secretlintrc.json', 'utf8')).toContain(
       '"id": "@secretlint/secretlint-rule-preset-recommend"'

@@ -19,13 +19,13 @@ env:
 jobs:
   preview-regen:
     name: Regenerate Preview Images
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container:
-      # Keep this release in sync with the playwright package version below.
+      # Keep this release in sync with the playwright version in package-lock.json.
       # Pinned by digest (a mutable tag is arbitrary code execution in a job
       # that holds contents: write). Re-resolve when bumping:
       #   docker buildx imagetools inspect mcr.microsoft.com/playwright:<tag>
-      image: mcr.microsoft.com/playwright@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53 # v1.59.1-noble
+      image: mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 # v1.66.1-noble
     timeout-minutes: 20
     concurrency:
       group: main-writer-${{ github.repository }}-main
@@ -40,7 +40,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           # Regenerate against main HEAD so the bot commit lands on a
           # fast-forward parent regardless of which trigger started the job.
@@ -60,15 +60,20 @@ jobs:
       - name: Verify writer tools before installing dependencies
         run: bash scripts/check-preview-tools.sh
 
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+
+      - uses: ./.github/actions/setup-npm
+
       - name: Install example app dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
 
-      # Deliberately installed outside the lockfile: these tools are only used
-      # by this preview-image job and both versions are pinned exactly.
       - name: Install browser automation dependencies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: bash scripts/run-with-budget-warning.sh 150 "Browser automation dependency install" npm install --no-save --package-lock=false --no-audit --no-fund browser-commander@0.8.1 playwright@1.59.1 # zizmor: ignore[adhoc-packages]
+        run: bash scripts/run-with-budget-warning.sh 150 "Browser automation dependency install" npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Regenerate preview images
         id: regenerate

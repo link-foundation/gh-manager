@@ -4,7 +4,7 @@
 
 1. **Fork the repository** and clone your fork
 2. **Create a feature branch**: `git checkout -b feature/my-feature`
-3. **Install dependencies**: `bun install` (or `npm install`)
+3. **Install dependencies**: Use Node.js 26.14 or newer and run `npm ci` and `npm ci --prefix .github/actions/artifact-transport --ignore-scripts`. Bun and Deno use the same installed packages.
 4. **Make your changes**
 5. **Run local checks**: `bun run check`
 6. **Create a changeset**: `bun run changeset`

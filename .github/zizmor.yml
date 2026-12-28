@@ -29,5 +29,6 @@ rules:
       - preview-images.yml
       - action.yml
       - links.yml
+      - npm-lock-audit.yml
       - security.yml
       - workflows.yml

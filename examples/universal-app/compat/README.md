@@ -1,13 +1,13 @@
 # Desktop dependency compatibility
 
-Development and packaging use Node.js 24, as documented in CONTRIBUTING.md.
+Development and packaging use Node.js 26, as documented in CONTRIBUTING.md.
 The scoped overrides in `../package.json` retain electron-builder and
 electron-winstaller while removing their deprecated glob 7, inflight and
 rimraf 2 dependency chains.
 
-`@electron/asar` 4.3.1 is a released ESM implementation. app-builder-lib loads
+`@electron/asar` 4.3.4 is a released ESM implementation. app-builder-lib loads
 it through a dynamic import, and electron-winstaller loads it through
-`require()`, which Node 24 supports for ESM. The desktop probe
+`require()`, which Node 26 supports for ESM. The desktop probe
 (`scripts/check-desktop-compat.mjs`) runs the actual builder's
 `createPackageFromStreams` call, packed/unpacked byte reads, archive metadata
 checks and the electron-winstaller import. CI also packages the application on
@@ -39,11 +39,11 @@ no deprecated dependency.
 
 Sources: [ASAR releases](https://github.com/electron/asar/releases),
 [temp cleanup implementation](https://github.com/bruce/node-temp/blob/master/lib/temp.js),
-[Node removal API](https://nodejs.org/docs/latest-v24.x/api/fs.html#fsrmpath-options-callback).
+[Node removal API](https://nodejs.org/docs/latest-v26.x/api/fs.html#fsrmpath-options-callback).
 
 ## Electron rebuild and node-gyp
 
-Use Node 24.15 or later in the 24.x series for the desktop job. Rebuild
+Use Node 26.15.1 for the desktop job. Rebuild
 4.2.1 still requests node-gyp 12, which passes a writable Tar extractor to
 the download pipeline. Tar 8 accepts an input stream instead. The scoped
 node-gyp 13.2.0 override supplies that input and drains the remaining bytes
@@ -53,3 +53,13 @@ compatible installer itself.
 On Linux and macOS, `scripts/check-desktop-compat.mjs` resolves node-gyp from
 rebuild and installs a small header fixture from a file and a loopback mirror.
 The Windows desktop job uses the same lock and exercises packaging separately.
+
+## XML parsing
+
+The app's development tools share sax 2.0.1. The [sax 2 upgrade guide](https://github.com/isaacs/sax-js/blob/v2.0.1/UPGRADING.md)
+retains the parser callbacks used by builder-util-runtime, elementtree and
+xml2js. Strict mode rejects duplicate XML attributes. The desktop probe tests
+all three consumers with valid metadata and malformed input. Remove the
+override when [electron-builder](https://github.com/electron-userland/electron-builder/issues/10844)
+and [native-run](https://github.com/ionic-team/native-run/issues/416) resolve
+the maintained parser themselves.

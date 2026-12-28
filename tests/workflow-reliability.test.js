@@ -433,10 +433,16 @@ describe('workflow reliability policy', () => {
     const imageVersion = previewRegenJob.match(
       /image:\s*mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64} # v([0-9.]+)-noble/
     )?.[1];
-    const packageVersion = previewRegenJob.match(/playwright@([0-9.]+)/)?.[1];
+    const packageVersion = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+      .packages['node_modules/playwright'].version;
 
     expect(previewRegenJob).toContain('container:');
-    expect(imageVersion).toBe('1.59.1');
+    expect(previewRegenJob).toContain('npm ci --ignore-scripts');
+    expect(readWorkflow('.github/workflows/example-app.yml')).toContain(
+      previewRegenJob.match(
+        /mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64}/
+      )[0]
+    );
     expect(packageVersion).toBe(imageVersion);
     expect(previewRegenJob).toContain("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'");
     expect(previewRegenJob).not.toContain('npx playwright install');
@@ -553,7 +559,7 @@ describe('workflow artifact and writer reliability', () => {
 
     expect(packageStepIndex).toBeGreaterThanOrEqual(0);
     expect(uploadStepIndex).toBeGreaterThan(packageStepIndex);
-    expect(desktopPackageJob).toContain("node-version: '24.x'");
+    expect(desktopPackageJob).toContain("node-version: '26.15.1'");
     expect(desktopPackageJob).not.toContain("node-version: '20.x'");
     expect(desktopPackageJob).toContain('shell: bash');
     expect(desktopPackageJob).toContain('npm run example:desktop:package');

@@ -1,72 +1,27 @@
 #!/usr/bin/env node
 
+import semver from 'semver';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 /**
  * Update npm for OIDC trusted publishing
- * npm trusted publishing requires npm >= 11.5.1
- * Node.js 20.x ships with npm 10.x, so we need to update
+ * The project's release toolchain requires npm >= 12.2.3
+ * Node.js 26.x ships with npm 11.x, so we need to update
  *
  * Uses link-foundation libraries:
  * - Lockfile-installed command-stream and lino-arguments helpers
  * - command-stream: Modern shell command execution with streaming support
  */
 
-export const NPM_MIN_VERSION = '11.5.1';
-export const NODE_MIN_VERSION = '22.14.0';
-export const NPM_TARGET_MAJOR = 11;
+export const NPM_MIN_VERSION = '12.2.3';
+export const NODE_MIN_VERSION = '26.14.0';
+export const NPM_TARGET_MAJOR = 12;
 export const NPM_REGISTRY_METADATA_URL = 'https://registry.npmjs.org/npm';
 
-export function parseVersion(version) {
-  const match = String(version)
-    .trim()
-    .match(
-      /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-.]+))?(?:\+[0-9A-Za-z-.]+)?$/
-    );
-
-  if (!match) {
-    throw new Error(`Invalid semantic version: ${version}`);
-  }
-
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] || '',
-  };
-}
-
-export function compareVersions(leftVersion, rightVersion) {
-  const left = parseVersion(leftVersion);
-  const right = parseVersion(rightVersion);
-  const keys = ['major', 'minor', 'patch'];
-
-  for (const key of keys) {
-    if (left[key] !== right[key]) {
-      return left[key] > right[key] ? 1 : -1;
-    }
-  }
-
-  if (left.prerelease === right.prerelease) {
-    return 0;
-  }
-
-  if (!left.prerelease) {
-    return 1;
-  }
-
-  if (!right.prerelease) {
-    return -1;
-  }
-
-  return left.prerelease > right.prerelease ? 1 : -1;
-}
-
-export function isVersionAtLeast(version, minimumVersion) {
-  return compareVersions(version, minimumVersion) >= 0;
-}
+export const compareVersions = semver.compare;
+export const isVersionAtLeast = semver.gte;
 
 export function isSupportedNpmVersion(version) {
   return isVersionAtLeast(version, NPM_MIN_VERSION);
@@ -78,26 +33,17 @@ export function isSupportedNodeVersion(version) {
 
 export function selectLatestSupportedNpmRelease(metadata) {
   const releases = Object.entries(metadata?.versions || {})
-    .filter(([version, release]) => {
-      const parsed = parseVersion(version);
-      return (
-        parsed.major === NPM_TARGET_MAJOR &&
-        !parsed.prerelease &&
-        isSupportedNpmVersion(version) &&
-        release?.dist?.tarball
-      );
-    })
-    .sort(([leftVersion], [rightVersion]) =>
-      compareVersions(rightVersion, leftVersion)
-    );
+    .filter(([, release]) => release?.dist?.tarball)
+    .map(([version]) => version);
+  const version = semver.maxSatisfying(releases, `^${NPM_MIN_VERSION}`);
 
-  if (releases.length === 0) {
+  if (!version) {
     throw new Error(
       `No npm ${NPM_TARGET_MAJOR}.x release found at or above ${NPM_MIN_VERSION}`
     );
   }
 
-  const [version, release] = releases[0];
+  const release = metadata.versions[version];
   return { version, tarballUrl: release.dist.tarball };
 }
 
@@ -120,8 +66,8 @@ async function resolveLatestSupportedNpmRelease(fetchFn) {
   return selectLatestSupportedNpmRelease(metadata);
 }
 
-// Update npm for OIDC trusted publishing (requires >= 11.5.1)
-// Pin to npm@11 to avoid breaking changes from future major versions
+// Install the project release toolchain.
+// Pin to npm@12 to avoid breaking changes from future major versions
 //
 // Known issue: Node.js 22.22.2 on GitHub Actions (ubuntu-24.04 image >= 20260329.72.1)
 // ships with a broken npm 10.9.7 that is missing the 'promise-retry' module,
@@ -131,13 +77,13 @@ async function resolveLatestSupportedNpmRelease(fetchFn) {
 // See: https://github.com/npm/cli/issues/9151
 //
 // Workaround strategies in order of preference:
-// 1. npm install -g npm@11 (standard approach)
+// 1. npm install -g npm@12 (standard approach)
 // 2. curl tarball download (bypasses broken npm entirely)
-// 3. npx npm@11 install (uses npx cache, bypasses arborist)
+// 3. npx npm@12 install (uses npx cache, bypasses arborist)
 // 4. corepack as last resort
 
 async function tryStandardInstall($) {
-  await $`npm install -g npm@11`;
+  await $`npm install -g npm@12`;
 }
 
 async function tryCurlTarball($, fetchFn) {
@@ -164,12 +110,12 @@ async function tryCurlTarball($, fetchFn) {
 }
 
 async function tryNpxInstall($) {
-  await $`npx --yes npm@11 install -g npm@11`;
+  await $`npx --yes npm@12 install -g npm@12`;
 }
 
 async function tryCorepack($) {
   await $`corepack enable`;
-  await $`corepack prepare npm@11 --activate`;
+  await $`corepack prepare npm@12 --activate`;
 }
 
 async function tryStrategy(name, fn) {
@@ -194,13 +140,18 @@ function failUnsupportedNpmVersion(npmVersion) {
   console.error(
     `ERROR: Could not update npm to >= ${NPM_MIN_VERSION} for OIDC trusted publishing.`
   );
-  console.error(`Current npm version ${npmVersion} does not support OIDC.`);
+  console.error(
+    `Current npm version ${npmVersion} is below the project minimum.`
+  );
   console.error('See: https://github.com/actions/runner-images/issues/13883');
   process.exit(1);
 }
 
-export async function setupNpm($, fetchFn = fetch) {
-  const nodeVersion = process.version;
+export async function setupNpm(
+  $,
+  fetchFn = fetch,
+  nodeVersion = process.version
+) {
   console.log(`Current Node.js version: ${nodeVersion}`);
 
   if (!isSupportedNodeVersion(nodeVersion)) {
@@ -211,30 +162,21 @@ export async function setupNpm($, fetchFn = fetch) {
   const currentVersion = currentResult.stdout.trim();
   console.log(`Current npm version: ${currentVersion}`);
 
+  if (isSupportedNpmVersion(currentVersion)) {
+    return;
+  }
+
   const strategies = [
-    ['npm install -g npm@11', () => tryStandardInstall($)],
+    ['npm install -g npm@12', () => tryStandardInstall($)],
     ['curl-based tarball download', () => tryCurlTarball($, fetchFn)],
     ['npx-based install', () => tryNpxInstall($)],
     ['corepack', () => tryCorepack($)],
   ];
 
-  let success = false;
   for (const [name, fn] of strategies) {
     console.log(`Trying ${name}...`);
-    success = await tryStrategy(name, fn);
-    if (success) {
+    if (await tryStrategy(name, fn)) {
       break;
-    }
-    console.warn(
-      'This may be the Node.js 22.22.2 broken npm issue (actions/runner-images#13883).'
-    );
-  }
-
-  if (!success) {
-    if (isSupportedNpmVersion(currentVersion)) {
-      console.log(
-        'Current npm version already supports OIDC trusted publishing'
-      );
     }
   }
 

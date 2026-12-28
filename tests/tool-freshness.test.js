@@ -3,11 +3,14 @@ import { describe, expect, it } from 'test-anywhere';
 import { compareTools, toolPins } from '../scripts/check-tool-freshness.mjs';
 
 describe('scheduled CI tool freshness', () => {
-  it('reports the exact preview and Node compatibility pins with reasons', async () => {
+  it('checks locked preview and Node dependencies without stale exceptions', async () => {
     const reviewed = {
       '@types/node': '26.6.12',
       'browser-commander': '0.37.2',
       playwright: '1.66.1',
+      npm: '12.2.3',
+      vite: '8.4.6',
+      '@actions/artifact': '6.3.1',
     };
     const names = Object.keys(reviewed);
     const pins = toolPins().filter(([name]) => names.includes(name));
@@ -19,11 +22,7 @@ describe('scheduled CI tool freshness', () => {
         return { name, version: reviewed[name] };
       },
     }));
-    expect(results.length).toBe(pins.length);
-    for (const result of results) {
-      expect(result.status).toBe('constrained');
-      expect(result.reason).toMatch(/Node|Playwright|browser/);
-    }
+    expect(results).toEqual([]);
   });
 
   it('flags unreviewed versions and invalid registry responses', async () => {
