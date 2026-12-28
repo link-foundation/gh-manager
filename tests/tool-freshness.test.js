@@ -8,6 +8,9 @@ describe('scheduled CI tool freshness', () => {
       '@types/node': '26.6.12',
       'browser-commander': '0.37.2',
       playwright: '1.66.1',
+      npm: '12.2.3',
+      vite: '8.4.6',
+      '@actions/artifact': '6.3.1',
     };
     const names = Object.keys(reviewed);
     const pins = toolPins().filter(([name]) => names.includes(name));

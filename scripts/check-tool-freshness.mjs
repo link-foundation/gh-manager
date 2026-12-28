@@ -1,16 +1,23 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, globSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function toolPins() {
-  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages;
-  const pins = Object.keys({
-    ...lock[''].dependencies,
-    ...lock[''].devDependencies,
-  }).map((name) => [name, lock[`node_modules/${name}`].version]);
-  for (const file of readdirSync('.github/workflows').filter((name) =>
-    /\.ya?ml$/.test(name)
+  const pins = [
+    'package-lock.json',
+    'examples/universal-app/package-lock.json',
+    '.github/actions/artifact-transport/package-lock.json',
+  ].flatMap((file) => {
+    const lock = JSON.parse(readFileSync(file, 'utf8')).packages;
+    return Object.keys({
+      ...lock[''].dependencies,
+      ...lock[''].devDependencies,
+    }).map((name) => [name, lock[`node_modules/${name}`].version]);
+  });
+  for (const file of globSync(
+    ['.github/workflows/*.{yml,yaml}', '.github/actions/**/action.{yml,yaml}'],
+    { exclude: ['**/node_modules/**'] }
   )) {
-    const workflow = readFileSync(`.github/workflows/${file}`, 'utf8');
+    const workflow = readFileSync(file, 'utf8');
     for (const line of workflow.split('\n')) {
       if (
         !/\b(?:npx|npm install)\s/.test(line) ||

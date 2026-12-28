@@ -5,6 +5,7 @@ import {
   NODE_MIN_VERSION,
   NPM_MIN_VERSION,
   compareVersions,
+  setupNpm,
   isSupportedNodeVersion,
   isSupportedNpmVersion,
   selectLatestSupportedNpmRelease,
@@ -27,6 +28,7 @@ function makeNpmMetadata(versions) {
 
 describe('setup-npm version requirements', () => {
   it('compares semantic versions numerically', () => {
+    expect(compareVersions('12.3.0-rc.10', '12.3.0-rc.2')).toBe(1);
     expect(compareVersions('12.10.0', '11.9.9')).toBe(1);
     expect(compareVersions('12.2.3', '12.2.3')).toBe(0);
     expect(compareVersions('11.5.0', '12.2.3')).toBe(-1);
@@ -43,6 +45,19 @@ describe('setup-npm version requirements', () => {
     expect(isSupportedNodeVersion('v22.13.1')).toBe(false);
     expect(isSupportedNodeVersion('v26.14.0')).toBe(true);
     expect(isSupportedNodeVersion('v26.15.1')).toBe(true);
+  });
+
+  it('leaves an already current CLI untouched', async () => {
+    const commands = [];
+    await setupNpm(
+      ([command]) => {
+        commands.push(command);
+        return { run: () => ({ stdout: NPM_MIN_VERSION }) };
+      },
+      undefined,
+      NODE_MIN_VERSION
+    );
+    expect(commands).toEqual(['npm --version']);
   });
 
   it('selects the latest npm 12 tarball that satisfies trusted publishing', () => {
