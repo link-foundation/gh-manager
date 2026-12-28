@@ -19,6 +19,7 @@ export const EXIT_CODES = {
   ABORTED: 5,
   /** The action was performed but the follow-up read did not confirm it. */
   VERIFICATION_FAILED: 6,
+  SELECTION_REQUIRED: 7,
 };
 
 /**

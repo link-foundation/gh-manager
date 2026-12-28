@@ -59,3 +59,15 @@ describe('gh authentication refresh process', () => {
     }
   });
 });
+
+it('never refreshes another active account for a named inactive actor', async () => {
+  let attempts = 0;
+  const result = await refreshGhCliToken({
+    interactive: true,
+    actor: 'alice',
+    listAccounts: () => [{ active: true, login: 'other' }],
+    spawnCommand: () => attempts++,
+  });
+  expect(result).toBe(null);
+  expect(attempts).toBe(0);
+});

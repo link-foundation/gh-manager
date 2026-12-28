@@ -8,6 +8,7 @@
 
 import { rm } from 'node:fs/promises';
 
+import { identify, validLogin } from '../github/actor.js';
 import { gotoUrl, pollFor } from '../browser/actions.js';
 import { readPageState, readSignedInLogin } from '../browser/dom.js';
 import { homeUrl, loginUrl } from '../browser/selectors.js';
@@ -95,24 +96,83 @@ async function login(context) {
  * @param {Object} context - Run context
  * @returns {Promise<number>} Exit code
  */
-async function status(context) {
-  const { login: account } = await readSession(context);
-
-  context.log.info(`Application directory: ${context.settings.appDir}`);
-  context.log.info(`Browser profile:       ${context.settings.profileDir}`);
-  context.log.info(
-    `API token:             ${context.token.token ? `present (from ${context.token.source})` : 'none (reads fall back to the browser)'}`
-  );
-  context.log.info(
-    `Browser session:       ${account ? `signed in as ${account}` : 'signed out'}`
-  );
-
-  if (!account) {
-    context.log.error('Not signed in. Run `gh-manager auth login`.');
-    return EXIT_CODES.AUTH;
+async function apiStatus(context) {
+  const { token, log } = context;
+  const actor = token.token
+    ? await (context.apiIdentity?.() ?? identify(context.rest))
+    : null;
+  const api = { available: Boolean(actor), source: token.source, actor };
+  if (!actor && token.token?.startsWith('ghs_')) {
+    try {
+      const installation = await context.rest.request(
+        '/installation/repositories?per_page=1'
+      );
+      if (Array.isArray(installation.repositories)) {
+        api.available = true;
+        api.actor = {
+          role: 'installation',
+          host: 'github.com',
+          login: null,
+          id: null,
+        };
+      }
+    } catch {
+      log.debug('Could not verify GitHub App installation access.');
+    }
   }
+  return api;
+}
 
-  return EXIT_CODES.SUCCESS;
+async function status(context) {
+  const { flags = {} } = context;
+  const api = await apiStatus(context);
+  const browser = { checked: !flags.apiOnly, available: false, login: null };
+  if (browser.checked) {
+    try {
+      const { login } = await readSession(context);
+      if (validLogin(login)) {
+        browser.login = login;
+        browser.available = true;
+      }
+    } catch {
+      browser.error = 'unavailable';
+    }
+  }
+  const relationship = compareRoles(api, browser, flags.sameUser);
+  printStatus(context, api, browser, relationship);
+  const usable = flags.sameUser
+    ? relationship === 'same_user'
+    : api.available || browser.available;
+  return usable ? EXIT_CODES.SUCCESS : EXIT_CODES.AUTH;
+}
+
+function printStatus(context, api, browser, relationship) {
+  const { flags = {}, log } = context;
+  if (flags.json) {
+    log.info(JSON.stringify({ api, browser, relationship }));
+  } else {
+    log.info(`Application directory: ${context.settings.appDir}`);
+    log.info(`Browser profile:       ${context.settings.profileDir}`);
+    log.info(
+      `API actor: ${api.actor?.login ?? api.actor?.role ?? 'unavailable'} (from ${api.source ?? 'none'})`
+    );
+    log.info(
+      `Browser session: ${browser.checked ? (browser.login ?? browser.error ?? 'signed out') : 'not checked'}`
+    );
+    log.info(`Identity relationship: ${relationship}`);
+  }
+}
+
+function compareRoles(api, browser, required) {
+  if (!api.available || !browser.available) {
+    return 'unknown';
+  }
+  if (api.actor.role !== 'user') {
+    return required ? 'mismatch' : 'separate_roles';
+  }
+  return api.actor.login.toLowerCase() === browser.login.toLowerCase()
+    ? 'same_user'
+    : 'mismatch';
 }
 
 /**
@@ -144,7 +204,7 @@ export const authDomain = {
   summary: 'Sign in to GitHub once and reuse that session',
   usage: [
     'gh-manager auth login    Open a browser window and wait for the sign-in',
-    'gh-manager auth status   Show the signed-in account and the API token in use',
+    'gh-manager auth status [--api-only | --same-user] [--json]   Verify API and browser identities',
     'gh-manager auth logout   Delete the managed browser profile',
   ],
   verbs: {

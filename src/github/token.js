@@ -16,16 +16,36 @@ export const TOKEN_ENVIRONMENT_VARIABLES = [
   'GITHUB_TOKEN',
 ];
 
-/**
- * Read the token stored by the GitHub CLI.
- * @returns {string|null} Token, or null when `gh` is missing or logged out
- */
-function readGhCliToken() {
+export const HOST = 'github.com';
+
+function gh(args) {
+  return execFileSync('gh', ['auth', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
+export function listGhAccounts() {
   try {
-    const output = execFileSync('gh', ['auth', 'token'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    const { hosts } = JSON.parse(
+      gh(['status', '--hostname', HOST, '--json', 'hosts'])
+    );
+    return (hosts[HOST] ?? []).filter(
+      (entry) => entry.state === 'success' && entry.host === HOST
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function readGhCliToken(actor) {
+  try {
+    const output = gh([
+      'token',
+      '--hostname',
+      HOST,
+      ...(actor ? ['--user', actor] : []),
+    ]);
     const token = output.trim();
     return token.length > 0 ? token : null;
   } catch {
@@ -35,17 +55,28 @@ function readGhCliToken() {
 
 /** Refresh only an interactive gh login; authentication prompts go to stderr. */
 export async function refreshGhCliToken({
+  actor,
+  host = HOST,
+  listAccounts = listGhAccounts,
   interactive = Boolean(process.stderr.isTTY),
   spawnCommand = spawn,
   readCliToken = readGhCliToken,
 } = {}) {
-  if (!interactive) {
+  if (
+    host !== HOST ||
+    !interactive ||
+    (actor &&
+      !listAccounts()?.some(
+        (entry) =>
+          entry.active && entry.login.toLowerCase() === actor.toLowerCase()
+      ))
+  ) {
     return null;
   }
   const succeeded = await new Promise((resolve) => {
     const child = spawnCommand(
       'gh',
-      ['auth', 'refresh', '-h', 'github.com', '-s', 'admin:org'],
+      ['auth', 'refresh', '-h', HOST, '-s', 'admin:org'],
       {
         stdio: ['inherit', 2, 2],
       }
@@ -53,7 +84,7 @@ export async function refreshGhCliToken({
     child.on('error', () => resolve(false));
     child.on('close', (code) => resolve(code === 0));
   });
-  return succeeded ? readCliToken() : null;
+  return succeeded ? readCliToken(actor) : null;
 }
 
 /**
@@ -66,6 +97,7 @@ export async function refreshGhCliToken({
  */
 export function resolveToken({
   token,
+  actor,
   env = process.env,
   readCliToken = readGhCliToken,
 } = {}) {
@@ -79,7 +111,7 @@ export function resolveToken({
     }
   }
 
-  const cliToken = readCliToken();
+  const cliToken = readCliToken(actor);
 
   if (cliToken) {
     return { token: cliToken, source: 'gh auth token' };

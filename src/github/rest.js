@@ -155,6 +155,7 @@ export function createRestClient({
   }
 
   return {
+    host: baseUrl === API_BASE_URL ? 'github.com' : new URL(baseUrl).hostname,
     hasToken: Boolean(token),
     request,
     send,
