@@ -155,7 +155,16 @@ describe('universal React example app', () => {
 
     expect(workflow).toContain('preview-regen:');
     expect(workflow).toContain('image: mcr.microsoft.com/playwright@sha256:');
-    expect(workflow).toContain('browser-commander');
+    const locked = readJson('package-lock.json').packages;
+    expect(locked[''].dependencies['browser-commander']).toBe(
+      rootPackageJson.dependencies['browser-commander']
+    );
+    expect(workflow).toContain('npm ci --ignore-scripts');
+    expect(workflow).not.toContain('--package-lock=false');
+    expect(workflow.indexOf("node-version: '26.15.1'")).toBeGreaterThan(0);
+    expect(
+      workflow.indexOf('npm ci --prefix examples/universal-app')
+    ).toBeGreaterThan(workflow.indexOf("node-version: '26.15.1'"));
     expect(workflow).not.toContain('npx playwright install');
     expect(workflow).toContain('node scripts/update-preview-images.mjs');
     expect(workflow).not.toMatch(/git commit .*\[skip ci\]/);

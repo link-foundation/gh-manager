@@ -16,7 +16,7 @@
  *   node v20.20.2  -> keys [default]                    typeof loaded.$ : function
  *   node v24.19.0  -> keys [default, 'module.exports']  typeof loaded.$ : undefined
  *
- * On Node 24 — the version every workflow in this template requests —
+ * On Node 24 and 26,
  * `const { $ } = await use('command-stream')` therefore yields `undefined` and
  * the first tagged template dies with `TypeError: $ is not a function`.
  * Upstream tracker: https://github.com/link-foundation/use-m/issues/72

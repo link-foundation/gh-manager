@@ -1,7 +1,7 @@
 {
   "nodeModulesDir": "manual",
   "allowScripts": {
-    "deny": ["npm:node-pty@1.1.0", "npm:better-sqlite3@13.2.0"]
+    "deny": ["npm:node-pty@1.1.0"]
   },
   "test": {
     "include": ["tests/"],

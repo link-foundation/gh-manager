@@ -6,17 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Update npm for OIDC trusted publishing
- * npm trusted publishing requires npm >= 11.5.1
- * Node.js 20.x ships with npm 10.x, so we need to update
+ * npm trusted publishing requires npm >= 12.2.3
+ * Node.js 26.x ships with npm 11.x, so we need to update
  *
  * Uses link-foundation libraries:
  * - Lockfile-installed command-stream and lino-arguments helpers
  * - command-stream: Modern shell command execution with streaming support
  */
 
-export const NPM_MIN_VERSION = '11.5.1';
-export const NODE_MIN_VERSION = '22.14.0';
-export const NPM_TARGET_MAJOR = 11;
+export const NPM_MIN_VERSION = '12.2.3';
+export const NODE_MIN_VERSION = '26.14.0';
+export const NPM_TARGET_MAJOR = 12;
 export const NPM_REGISTRY_METADATA_URL = 'https://registry.npmjs.org/npm';
 
 export function parseVersion(version) {
@@ -120,8 +120,8 @@ async function resolveLatestSupportedNpmRelease(fetchFn) {
   return selectLatestSupportedNpmRelease(metadata);
 }
 
-// Update npm for OIDC trusted publishing (requires >= 11.5.1)
-// Pin to npm@11 to avoid breaking changes from future major versions
+// Update npm for OIDC trusted publishing (requires >= 12.2.3)
+// Pin to npm@12 to avoid breaking changes from future major versions
 //
 // Known issue: Node.js 22.22.2 on GitHub Actions (ubuntu-24.04 image >= 20260329.72.1)
 // ships with a broken npm 10.9.7 that is missing the 'promise-retry' module,
@@ -131,13 +131,13 @@ async function resolveLatestSupportedNpmRelease(fetchFn) {
 // See: https://github.com/npm/cli/issues/9151
 //
 // Workaround strategies in order of preference:
-// 1. npm install -g npm@11 (standard approach)
+// 1. npm install -g npm@12 (standard approach)
 // 2. curl tarball download (bypasses broken npm entirely)
-// 3. npx npm@11 install (uses npx cache, bypasses arborist)
+// 3. npx npm@12 install (uses npx cache, bypasses arborist)
 // 4. corepack as last resort
 
 async function tryStandardInstall($) {
-  await $`npm install -g npm@11`;
+  await $`npm install -g npm@12`;
 }
 
 async function tryCurlTarball($, fetchFn) {
@@ -164,12 +164,12 @@ async function tryCurlTarball($, fetchFn) {
 }
 
 async function tryNpxInstall($) {
-  await $`npx --yes npm@11 install -g npm@11`;
+  await $`npx --yes npm@12 install -g npm@12`;
 }
 
 async function tryCorepack($) {
   await $`corepack enable`;
-  await $`corepack prepare npm@11 --activate`;
+  await $`corepack prepare npm@12 --activate`;
 }
 
 async function tryStrategy(name, fn) {
@@ -212,7 +212,7 @@ export async function setupNpm($, fetchFn = fetch) {
   console.log(`Current npm version: ${currentVersion}`);
 
   const strategies = [
-    ['npm install -g npm@11', () => tryStandardInstall($)],
+    ['npm install -g npm@12', () => tryStandardInstall($)],
     ['curl-based tarball download', () => tryCurlTarball($, fetchFn)],
     ['npx-based install', () => tryNpxInstall($)],
     ['corepack', () => tryCorepack($)],

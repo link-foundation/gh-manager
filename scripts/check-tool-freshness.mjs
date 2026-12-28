@@ -3,10 +3,10 @@ import { pathToFileURL } from 'node:url';
 
 export function toolPins() {
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages;
-  const pins = Object.keys(lock[''].devDependencies).map((name) => [
-    name,
-    lock[`node_modules/${name}`].version,
-  ]);
+  const pins = Object.keys({
+    ...lock[''].dependencies,
+    ...lock[''].devDependencies,
+  }).map((name) => [name, lock[`node_modules/${name}`].version]);
   for (const file of readdirSync('.github/workflows').filter((name) =>
     /\.ya?ml$/.test(name)
   )) {
@@ -27,22 +27,6 @@ export function toolPins() {
   }
   return pins;
 }
-
-// Review a new registry release again, even when the installed pin is unchanged.
-const constraints = new Map([
-  [
-    '@types/node@24.19.5->26.6.12',
-    'Matches the Node 24 runtime used for release jobs',
-  ],
-  [
-    'browser-commander@0.8.1->0.37.2',
-    'The preview uses Playwright 1.59.1. Browser Commander 0.37 requires Playwright >=1.65.2 and Node >=26.14',
-  ],
-  [
-    'playwright@1.59.1->1.66.1',
-    'Matches the digest-pinned browser image in preview-images.yml',
-  ],
-]);
 
 export async function compareTools(pins, fetchFn = fetch) {
   const results = [];
@@ -65,12 +49,10 @@ export async function compareTools(pins, fetchFn = fetch) {
         throw new Error('Invalid registry metadata');
       }
       if (version !== data.version) {
-        const reason = constraints.get(`${pin}->${data.version}`);
         results.push({
           pin,
           latest: data.version,
-          reason,
-          status: reason ? 'constrained' : 'drift',
+          status: 'drift',
         });
       }
     } catch (error) {

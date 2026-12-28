@@ -44,7 +44,16 @@ import { artifactSearch } from '../.github/actions/artifact-transport/search.mjs
       expected.push(link);
     }
     const input = `${join(cwd, 'linux')}\n${join(cwd, 'windows', '*.zip')}`;
-    const evidence = await collectArtifactFiles(artifactSearch(input), input);
+    const search = artifactSearch(input);
+    assert.deepEqual(search.getSearchPaths(), [
+      join(cwd, 'linux'),
+      join(cwd, 'windows'),
+    ]);
+    assert.deepEqual(
+      artifactSearch(input.replaceAll('/', '\\')).getSearchPaths(),
+      search.getSearchPaths()
+    );
+    const evidence = await collectArtifactFiles(search, input);
     assert.equal(evidence.root, cwd);
     assert.deepEqual(evidence.files.sort(), expected.sort());
     const missing = join(cwd, '*.missing');
