@@ -14,6 +14,7 @@ function probe(answer, mode = '', recovery = false) {
       `#!/usr/bin/env bash
 printf 'call\\n' >> "$CALLS"
 if [[ "$RECOVERY" == 1 && -s "$CALLS" && $(wc -l < "$CALLS") -gt 1 ]]; then echo "[]"; exit 0; fi
+if [[ "$ANSWER" == long-disabled ]]; then printf 'Dependency graph is disabled (HTTP 403)\\n%262144s' '' >&2; exit 1; fi
 if [[ "$ANSWER" == enabled ]]; then echo "[]"; exit 0; fi
 if [[ "$ANSWER" == json:* ]]; then echo "\${ANSWER#json:}"; exit 0; fi
 printf '%s\\n' "$ANSWER" >&2
@@ -63,6 +64,14 @@ describe('dependency graph prerequisite', () => {
       expect(result.stdout).toContain(
         'https://github.com/owner/repo/settings/security_analysis'
       );
+    }
+  );
+  itShell(
+    'recognizes a disabled graph before long diagnostics under pipefail',
+    () => {
+      const result = probe('long-disabled');
+      expect(result.output).toContain('state=disabled');
+      expect(result.calls).toBe(1);
     }
   );
   itShell('requires the setting outside PRs', () => {
