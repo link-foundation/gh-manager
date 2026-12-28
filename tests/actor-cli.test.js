@@ -10,7 +10,7 @@ it('stops the executable, then starts a new process using only the second GitHub
   const trace = join(home, 'trace');
   const invoke = (...args) =>
     spawnSync(
-      process.execPath,
+      'node',
       [
         '--import',
         './experiments/mock-actor-cli.mjs',
@@ -22,7 +22,14 @@ it('stops the executable, then starts a new process using only the second GitHub
         '--yes',
         ...args,
       ],
-      { env: { GH_MANAGER_HOME: home, ACTOR_TRACE: trace }, encoding: 'utf8' }
+      {
+        env: {
+          PATH: process.env.PATH,
+          GH_MANAGER_HOME: home,
+          ACTOR_TRACE: trace,
+        },
+        encoding: 'utf8',
+      }
     );
   try {
     const first = invoke();
