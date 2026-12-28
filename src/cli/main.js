@@ -131,7 +131,7 @@ async function handleHelp({ positionals, flags, domains, stdout }) {
   return null;
 }
 
-function select({ domain, verbName, targets, flags, env, home, deps }) {
+async function select({ domain, verbName, targets, flags, env, home, deps }) {
   const status = domain.name === 'auth' && verbName === 'status';
   if ((flags.apiOnly && !status) || (flags.apiOnly && flags.sameUser)) {
     throw new CliError(
@@ -157,7 +157,7 @@ function select({ domain, verbName, targets, flags, env, home, deps }) {
       )
       .sort()
   );
-  return resolveActor({
+  const result = await resolveActor({
     ...deps,
     ...flags,
     env,
@@ -170,7 +170,10 @@ function select({ domain, verbName, targets, flags, env, home, deps }) {
       settings,
       scope,
     ]),
-  }).then((result) => ({ ...result, settings }));
+  });
+  return result.status === 'selection_required'
+    ? result
+    : { ...result, settings };
 }
 
 function needsMatchingUser(flags, domain, verbName) {
@@ -178,7 +181,7 @@ function needsMatchingUser(flags, domain, verbName) {
 }
 
 function printSelection(result, stdout, json) {
-  if (json || !process.stdout.isTTY) {
+  if (json || !process.stdout.isTTY || !process.stdin.isTTY) {
     stdout(JSON.stringify(result));
     return;
   }

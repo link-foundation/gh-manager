@@ -68,6 +68,8 @@ async function scenario(test) {
     const result = await invoke();
     expect(result.code).toBe(7);
     expect(result.lines.length).toBe(1);
+    expect(result.lines[0]).not.toContain(home);
+    expect(result.lines[0]).not.toContain('settings');
     const { status, choices, resume } = JSON.parse(result.lines[0]);
     expect(status).toBe('selection_required');
     expect(choices.map((c) => c.number)).toEqual([1, 2]);
@@ -241,4 +243,45 @@ describe('organization recovery', () => {
       );
     });
   }
+});
+
+it('rejects host changes and a conflicting explicit login before opening a browser', async () => {
+  const rest = { request: () => ({ login: 'alice', id: 1 }) };
+  for (const [flag, value, code] of [
+    ['--host', 'other.example', 2],
+    ['--actor', 'bravo', 3],
+  ]) {
+    const result = await apiCommand(['auth', 'status', flag, value], { rest });
+    expect(result.code).toBe(code);
+  }
+});
+
+it('verifies installation access separately without exposing private repositories', async () => {
+  const rest = {
+    request: (path) =>
+      path === '/user' ? null : { repositories: [{ name: 'private-repo' }] },
+  };
+  const result = await apiCommand(
+    ['auth', 'status', '--api-only', '--json'],
+    { rest },
+    { resolveToken: () => ({ token: 'ghs_fixture', source: 'GITHUB_TOKEN' }) }
+  );
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.output).api.actor.role).toBe('installation');
+  expect(result.output).not.toContain('private-repo');
+  expect(result.output).not.toContain('ghs_fixture');
+});
+
+it('never starts recovery without an immutable original actor ID', async () => {
+  let attempts = 0;
+  const context = createRunContext({
+    stderr: () => {},
+    deps: {
+      resolveToken: () => ({ token: 'old', source: 'gh auth token' }),
+      createRest: () => ({ request: () => ({ login: 'alice' }) }),
+      refreshGhAuth: () => attempts++,
+    },
+  });
+  expect(await context.recoverOrganizationAuth()).toBe(null);
+  expect(attempts).toBe(0);
 });

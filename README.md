@@ -825,7 +825,8 @@ succeeds when either channel works. Bot or installation access can coexist
 with a separate human browser user. Use `--same-user` for status or an operation
 requiring matching human logins. A mismatch or missing evidence then exits 3.
 
-For package-registry-manager integrations call the exported
+See [the package-registry-manager adapter](examples/registry-github.js) for a
+complete integration with `githubServices`. Call the exported
 `resolveActor({ operation, actor, resume, choice })` before a batch. Include the
 registry, repository, owner, action and targets in the stable operation string.
 Relay only a `selection_required` result to agents. On `selected`, use

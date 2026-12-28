@@ -6,9 +6,9 @@
  * and the profile directory keeps that session for the following commands.
  */
 
-import { identify, validLogin } from '../github/actor.js';
 import { rm } from 'node:fs/promises';
 
+import { identify, validLogin } from '../github/actor.js';
 import { gotoUrl, pollFor } from '../browser/actions.js';
 import { readPageState, readSignedInLogin } from '../browser/dom.js';
 import { homeUrl, loginUrl } from '../browser/selectors.js';

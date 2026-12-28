@@ -2,7 +2,7 @@ import {
   createRestClient,
   createSecretManager,
   createSecretHealth,
-  resolveToken,
+  resolveActor,
 } from '../src/index.js';
 
 // The caller owns issuance and revocation. Dates and GitHub logs establish health;
@@ -10,14 +10,31 @@ import {
 export async function ensurePublishingSecret({
   name,
   organization,
+  actor,
+  resume,
+  choice,
   repositories,
   failurePatterns = [],
   acquire,
   revokePrevious,
 }) {
-  const { token } = resolveToken();
+  const result = await resolveActor({
+    actor,
+    resume,
+    choice,
+    operation: JSON.stringify([
+      'ensure',
+      organization,
+      repositories,
+      name,
+      failurePatterns,
+    ]),
+  });
+  if (result.status === 'selection_required') {
+    return result;
+  }
   const options = {
-    rest: createRestClient({ token }),
+    rest: result.rest ?? createRestClient({ token: result.token.token }),
   };
   const scope = { org: organization };
   const health = createSecretHealth(options);

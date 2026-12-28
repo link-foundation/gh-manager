@@ -48,6 +48,24 @@ function checkpoint(options) {
   return { directory, scope };
 }
 
+function maskedLogin(login, actors) {
+  const mask = (name) => `${name.slice(0, 2)}***${name.slice(-1)}`;
+  const label = mask(login);
+  if (
+    actors.some((other) => other.login !== login && mask(other.login) === label)
+  ) {
+    // Reveal the differing characters of otherwise indistinguishable labels.
+    return Array.from(login, (char, index) =>
+      actors.some(
+        (other) => other.login !== login && other.login[index] !== char
+      )
+        ? char
+        : '*'
+    ).join('');
+  }
+  return label;
+}
+
 function pause(options, actors) {
   const { directory, scope } = checkpoint(options);
   const resume = randomUUID();
@@ -65,7 +83,7 @@ function pause(options, actors) {
     expiresAt,
     choices: actors.map(({ login }, index) => ({
       number: index + 1,
-      label: `${login.slice(0, 2)}***${login.slice(-1)}`,
+      label: maskedLogin(login, actors),
       provider: 'github',
       method: 'gh',
     })),
@@ -86,7 +104,11 @@ function resumeActor(options) {
   } catch {
     stale();
   }
-  if (saved.scope !== scope || !(saved.expiresAt > Date.now())) {
+  if (
+    saved?.scope !== scope ||
+    !Array.isArray(saved.actors) ||
+    !(saved.expiresAt > Date.now())
+  ) {
     stale();
   }
   if (String(choice) === '0') {
