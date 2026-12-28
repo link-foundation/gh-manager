@@ -201,6 +201,8 @@ jobs:
           node-version: '26.15.1'
           package-manager-cache: false
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Install pinned artifact dependencies
         run: bash scripts/run-with-budget-warning.sh 100 "Artifact SDK fixture install" npm ci --prefix .github/actions/artifact-transport --ignore-scripts --no-audit --no-fund
 

@@ -15,7 +15,7 @@ inputs:
   buildkit-image:
     description: 'Pinned BuildKit image used by the docker-container driver.'
     required: false
-    default: 'moby/buildkit:buildx-stable-1'
+    default: 'moby/buildkit:v0.35.2'
   registry-mirror:
     description: >
       Pull-through Docker Hub mirror host used as a fallback when the canonical

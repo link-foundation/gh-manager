@@ -1,0 +1,5 @@
+# Hosted by GitHub since Xcode 27 GA (actions/runner-images#15397).
+# Remove once actionlint ships the new hosted runner label.
+self-hosted-runner:
+  labels:
+    - xcode-27

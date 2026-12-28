@@ -65,6 +65,8 @@ jobs:
           node-version: '26.15.1'
           package-manager-cache: false
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Install example app dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
 

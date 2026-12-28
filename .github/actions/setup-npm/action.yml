@@ -1,0 +1,11 @@
+name: Use the project npm version
+description: Install the reviewed CLI in the job's temporary directory
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if [[ "$(npm --version)" != 12.2.3 ]]; then
+          bash "$GITHUB_WORKSPACE/scripts/run-with-budget-warning.sh" 40 "npm CLI setup" npm install --prefix "$RUNNER_TEMP/project-npm" --ignore-scripts --no-audit --no-fund --no-save npm@12.2.3
+          echo "$RUNNER_TEMP/project-npm/node_modules/.bin" >> "$GITHUB_PATH"
+        fi

@@ -189,6 +189,8 @@ jobs:
           node-version: '26.15.1'
           package-manager-cache: false
 
+      - uses: ./.github/actions/setup-npm
+
       - uses: ./.github/actions/root-cache
         id: root-cache
 
@@ -268,6 +270,8 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+
+      - uses: ./.github/actions/setup-npm
 
       - name: Check for secrets
         run: bash scripts/run-with-budget-warning.sh 150 "Secretlint scan" npx --yes -p secretlint@15.5.0 node scripts/check-secrets.mjs
@@ -363,6 +367,8 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+
+      - uses: ./.github/actions/setup-npm
 
       - uses: ./.github/actions/root-cache
         id: root-cache
@@ -616,6 +622,8 @@ jobs:
           package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Remove deprecated npm auth config
         run: node scripts/sanitize-npm-userconfig.mjs
 
@@ -632,9 +640,6 @@ jobs:
 
       - name: Install dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Release dependency install" npm ci
-
-      - name: Update npm for OIDC trusted publishing
-        run: bash scripts/run-with-budget-warning.sh 80 "npm publishing tool setup" node scripts/setup-npm.mjs
 
       - name: Check for changesets
         id: check_changesets
@@ -783,6 +788,8 @@ jobs:
           package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Remove deprecated npm auth config
         run: node scripts/sanitize-npm-userconfig.mjs
 
@@ -791,9 +798,6 @@ jobs:
 
       - name: Install dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Release dependency install" npm ci
-
-      - name: Update npm for OIDC trusted publishing
-        run: bash scripts/run-with-budget-warning.sh 80 "npm publishing tool setup" node scripts/setup-npm.mjs
 
       - name: Version packages and commit to main
         id: version
@@ -1071,6 +1075,8 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+
+      - uses: ./.github/actions/setup-npm
 
       - uses: ./.github/actions/root-cache
         id: root-cache

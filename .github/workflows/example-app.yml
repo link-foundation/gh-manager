@@ -70,6 +70,8 @@ jobs:
           cache: npm
           cache-dependency-path: examples/universal-app/package-lock.json
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Install app dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
 
@@ -195,6 +197,8 @@ jobs:
           cache-dependency-path: examples/universal-app/package-lock.json
           package-manager-cache: false
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Install app dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
 
@@ -250,11 +254,13 @@ jobs:
           node-version: '26.15.1'
           package-manager-cache: false
 
+      - uses: ./.github/actions/setup-npm
+
       - name: Setup Java
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '27'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
@@ -295,6 +301,8 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+
+      - uses: ./.github/actions/setup-npm
 
       - name: Install app dependencies
         run: bash scripts/run-with-budget-warning.sh 240 "Example app dependency install" npm ci --prefix examples/universal-app --no-audit --no-fund
