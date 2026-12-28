@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 3,
+  "collectedAt": "2026-12-28T17:50:10.688Z",
+  "issueNumber": 73,
+  "prNumber": "74",
+  "branchName": "issue-73-7e1eec84c452",
+  "tool": "codex",
+  "sessionId": "01a2bd36-afc1-7dc3-ad63-9f4c26bb6539",
+  "rawCommand": "/home/box/.nvm/versions/node/v26.15.1/bin/node /home/box/.bun/install/global/node_modules/@link-assistant/hive-mind/src/cli/solve.mjs https://github.com/link-foundation/gh-manager/issues/73 --development-log --deep-analysis --auto-merge --update-all-dependencies --think medium --attach-logs --verbose --no-tool-check --disable-report-issue --language en",
+  "developmentLogDirectory": "./dev/log/issues/73/pulls/74",
+  "caseStudyDirectory": "./docs/case-studies/issue-73",
+  "artifacts": {
+    "solveLog": "./dev/log/issues/73/pulls/74/sessions/01a2bd36-afc1-7dc3-ad63-9f4c26bb6539/solve.log",
+    "solveLogRange": {
+      "startByte": 0,
+      "endByte": 1395464
+    },
+    "sessionFiles": [
+      "./dev/log/issues/73/pulls/74/sessions/01a2bd36-afc1-7dc3-ad63-9f4c26bb6539/codex-01a2bd36-afc1-7dc3-ad63-9f4c26bb6539.jsonl"
+    ]
+  }
+}
