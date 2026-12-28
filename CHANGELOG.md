@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0
+
+### Major Changes
+
+- b8389c8: Require Node.js 26.14 or newer to match browser-commander and update Playwright, links-notation and libsodium-wrappers.
+
 ## 2.1.0
 
 ### Minor Changes
