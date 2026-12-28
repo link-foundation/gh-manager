@@ -65,6 +65,7 @@ const EXPECTED_EXPORTS = [
   'parseRepoSpec',
   'repoSlug',
   'repos',
+  'resolveActor',
   'resolveAppDir',
   'resolveOwner',
   'resolveSettings',
@@ -102,6 +103,7 @@ describe('library surface', () => {
       NO_MATCHES: 4,
       ABORTED: 5,
       VERIFICATION_FAILED: 6,
+      SELECTION_REQUIRED: 7,
     });
   });
 

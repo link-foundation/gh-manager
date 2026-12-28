@@ -355,7 +355,7 @@ workflows: enforcing a check does not fix the failure behind it.
 
 ```bash
 gh-manager auth login    # open a browser window and wait for the sign-in
-gh-manager auth status   # show the signed-in account and the API token in use
+gh-manager auth status   # check API and browser identities independently
 gh-manager auth logout   # delete the managed browser profile
 ```
 
@@ -589,7 +589,7 @@ gh-manager secret setup-app --org link-foundation --app-id 123 --repos gh-manage
 
 Organization secrets need `admin:org` (and `repo` for private repositories), or fine-grained Organization secrets permissions. Repository secrets need Secrets permissions; environment secrets need Environments permissions. Companion metadata needs Variables permissions. Private workflow data needs Actions read permission; dispatch/rerun needs Actions write.
 
-For `secret set`, `ensure` and `setup-app`, an organization HTTP 403 with a token discovered from `gh auth token` starts `gh auth refresh -h github.com -s admin:org` once in an interactive terminal, reads the refreshed token and retries the denied request. Authentication prompts go to stderr so `--json` stays parseable. The user completes GitHub's authentication flow; no manual command restart is needed. Explicit tokens, environment tokens, unattended processes and dry runs retain permission recovery guidance. This route requests the required scope; it does not use the organization browser form.
+For `secret set`, `ensure` and `setup-app`, an organization HTTP 403 with a token discovered from `gh auth token` for the active, verified account starts `gh auth refresh -h github.com -s admin:org` once in an interactive terminal, reads the named account again and retries only if the host and numeric GitHub user ID still match. Cancellation, missing identity evidence or a changed actor leaves the previous client intact. Select the intended actor again before retrying. Authentication prompts go to stderr so `--json` stays parseable. The user completes GitHub's authentication flow; no manual command restart is needed. Explicit tokens, environment tokens, unattended processes and dry runs retain permission recovery guidance. This route requests the required scope; it does not use the organization browser form.
 
 ### repo and runs
 
@@ -761,6 +761,7 @@ implies before applying it.
 | 4    | `NO_MATCHES`          | The targets or pattern resolved to nothing           |
 | 5    | `ABORTED`             | A confirmation was declined                          |
 | 6    | `VERIFICATION_FAILED` | The action ran but could not be confirmed            |
+| 7    | `SELECTION_REQUIRED`  | Select a GitHub actor and resume                     |
 
 In a bulk run one failure does not cancel the rest: the remaining packages are
 still processed, the failures are listed, and the exit code reports the first
@@ -782,19 +783,56 @@ what a CI runner or a second account needs.
 
 Two independent credentials, used for different things.
 
-**The browser session** performs every write. It is created once by
+**The browser session** handles operations without an API endpoint. It is created once by
 `gh-manager auth login` and stored in the managed Chrome profile. gh-manager
 never sees a password.
 
-**The API token** is only used for reads and verification, and is optional —
-without one, gh-manager falls back to reading pages. It is resolved in this
+**The API token** supports reads, writes and verification. Some operations can fall back to the browser. It is resolved in this
 order:
 
 1. `--token <value>`
 2. `GH_MANAGER_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`
-3. `gh auth token`, so an existing GitHub CLI login just works
+3. A github.com account from `gh auth status --json hosts`, read with `gh auth token --hostname github.com --user LOGIN`
 
-`gh-manager auth status` prints which source was used.
+### Select a GitHub actor
+
+`--actor LOGIN` selects the API user independently of `--account` (package owner),
+`--org`, the browser profile and any registry principal. Only `--host github.com`
+is supported. With an explicit token or environment credential the login becomes
+an assertion against that credential. A mismatch stops the command.
+
+With multiple eligible gh users, the command prints numbered masked labels and
+exits 7 before prompts, browser activity, secret input or mutations. Even
+`--yes` needs a choice. JSON or redirected output supplies
+`status: "selection_required"`, `host`, `choices`, `resume` and `expiresAt`
+(Unix milliseconds). Relay the labels and repeat the same command with the
+reference and number. For example, to choose the second account, run
+
+```sh
+gh-manager package list --org acme --json
+gh-manager package list --org acme --json --resume "$reference" --choice 2
+```
+
+Use choice 0 to cancel (exit 5). References are single-use, valid for five
+minutes in the same working directory and app directory, and bound to the
+command, settings and targets. Files under `choices/` contain account identities
+and a scope digest without credentials. Restart selection after expiration or
+a changed identity. Each choice checks the saved numeric ID against GitHub.
+
+`gh-manager auth status --api-only --json` verifies API access without opening
+the browser. Ordinary status reports `api`, `browser` and `relationship` and
+succeeds when either channel works. Bot or installation access can coexist
+with a separate human browser user. Use `--same-user` for status or an operation
+requiring matching human logins. A mismatch or missing evidence then exits 3.
+
+For package-registry-manager integrations call the exported
+`resolveActor({ operation, actor, resume, choice })` before a batch. Include the
+registry, repository, owner, action and targets in the stable operation string.
+Relay only a `selection_required` result to agents. On `selected`, use
+`result.rest ?? createRestClient({ token: result.token.token })` for GitHub
+services and retries. Supply the selected token as `GH_TOKEN` only in the child
+environment of github.com gh commands. Never log the selected result or change
+the global gh account. Keep registry authentication separate.
 
 ## Headless and CI
 

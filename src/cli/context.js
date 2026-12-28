@@ -8,6 +8,10 @@
 
 import { openBrowserSession } from '../browser/session.js';
 import { ensureAppDir, resolveOwner, resolveSettings } from '../config.js';
+import { identify, validLogin } from '../github/actor.js';
+import { gotoUrl } from '../browser/actions.js';
+import { readPageState } from '../browser/dom.js';
+import { homeUrl } from '../browser/selectors.js';
 import { createRestClient } from '../github/rest.js';
 import { resolveToken, refreshGhCliToken } from '../github/token.js';
 import { createLogger } from '../logging.js';
@@ -15,6 +19,44 @@ import { createPackageGateway } from '../packages/gateway.js';
 import { createSecurityGateway } from '../security/gateway.js';
 import { createConfirm } from './prompt.js';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
+
+async function checkSameUser(apiIdentity, getSession) {
+  const actor = await apiIdentity();
+  if (actor?.role === 'user') {
+    const session = await getSession();
+    await gotoUrl(session, homeUrl());
+    const { login } = await readPageState(session.commander);
+    if (
+      validLogin(login) &&
+      login.toLowerCase() === actor.login.toLowerCase()
+    ) {
+      return;
+    }
+  }
+  throw new CliError(
+    'API and browser must be signed in as the same user.',
+    EXIT_CODES.AUTH
+  );
+}
+
+async function readSecret() {
+  if (process.stdin.isTTY) {
+    throw new CliError(
+      'Pipe the secret value through stdin.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of process.stdin) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 48 * 1024 + 2) {
+      throw new CliError('Secret stdin exceeds 48 KiB.', EXIT_CODES.USAGE);
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 /**
  * Build the context for one command invocation.
@@ -29,6 +71,7 @@ import { CliError, EXIT_CODES } from '../exit-codes.js';
  * @returns {Object} Run context
  */
 export function createRunContext({
+  selection = {},
   targets = [],
   flags = {},
   env = process.env,
@@ -37,19 +80,30 @@ export function createRunContext({
   stderr,
   deps = {},
 } = {}) {
-  const settings = resolveSettings({ flags, env, home });
+  const settings = selection.settings ?? resolveSettings({ flags, env, home });
   const log = createLogger({
     verbose: Boolean(flags.verbose),
     stdout,
     stderr,
   });
 
-  const token = (deps.resolveToken ?? resolveToken)({
-    token: flags.token,
-    env,
-  });
-  const rest = (deps.createRest ?? createRestClient)({ token: token.token });
+  const token =
+    selection.token ??
+    (deps.resolveToken ?? resolveToken)({
+      actor: flags.actor,
+      token: flags.token,
+      env,
+    });
+  let rest =
+    selection.rest ??
+    (deps.createRest ?? createRestClient)({ token: token.token });
   const openSession = deps.openSession ?? openBrowserSession;
+
+  let identity = selection.actor;
+  function apiIdentity() {
+    identity ??= token.token ? identify(rest) : Promise.resolve(null);
+    return identity;
+  }
 
   let sessionPromise = null;
   let gateway = null;
@@ -77,6 +131,8 @@ export function createRunContext({
     rest,
     token,
     getSession,
+    apiIdentity,
+    requireSameUser: () => checkSameUser(apiIdentity, getSession),
     async recoverOrganizationAuth() {
       if (
         authRefreshAttempted ||
@@ -89,9 +145,17 @@ export function createRunContext({
       log.debug(
         'Organization secrets denied; attempting gh auth refresh -h github.com -s admin:org.'
       );
+      const expected = await apiIdentity();
+      if (!expected?.id) {
+        log.warn('Cannot verify the original GitHub actor. Select again.');
+        return null;
+      }
       let refreshed;
       try {
-        refreshed = await (deps.refreshGhAuth ?? refreshGhCliToken)();
+        refreshed = await (deps.refreshGhAuth ?? refreshGhCliToken)({
+          host: expected.host,
+          actor: expected.login,
+        });
       } catch {
         // Authentication transport errors can contain credentials.
         return null;
@@ -99,34 +163,23 @@ export function createRunContext({
       if (!refreshed) {
         return null;
       }
+      const candidate = (deps.createRest ?? createRestClient)({
+        token: refreshed,
+      });
+      const actual = await identify(candidate);
+      if (actual?.host !== expected.host || actual.id !== expected.id) {
+        log.warn('Refreshed GitHub identity missing or changed. Select again.');
+        return null;
+      }
+      identity = actual;
       token.token = refreshed;
-      this.rest = (deps.createRest ?? createRestClient)({ token: refreshed });
+      rest = candidate;
+      gateway = null;
+      securityGateways.clear();
+      this.rest = rest;
       return this.rest;
     },
-    readSecret:
-      deps.readSecret ??
-      (async () => {
-        if (process.stdin.isTTY) {
-          throw new CliError(
-            'Pipe the secret value through stdin.',
-            EXIT_CODES.USAGE
-          );
-        }
-        const chunks = [];
-        let bytes = 0;
-        for await (const chunk of process.stdin) {
-          bytes += Buffer.byteLength(chunk);
-          if (bytes > 48 * 1024 + 2) {
-            throw new CliError(
-              'Secret stdin exceeds 48 KiB.',
-              EXIT_CODES.USAGE
-            );
-          }
-          chunks.push(Buffer.from(chunk));
-        }
-        return Buffer.concat(chunks).toString('utf8');
-      }),
-
+    readSecret: deps.readSecret ?? readSecret,
     confirm: deps.confirm ?? createConfirm({ assumeYes: Boolean(flags.yes) }),
 
     /**
@@ -188,8 +241,8 @@ export function createRunContext({
       try {
         const session = await sessionPromise;
         await session.close();
-      } catch (error) {
-        log.debug(`session cleanup skipped: ${error.message}`);
+      } catch {
+        log.debug('Session cleanup skipped.');
       }
     },
   };

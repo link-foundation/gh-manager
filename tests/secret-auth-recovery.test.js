@@ -6,6 +6,7 @@ import { secretsApi } from './fixtures/secrets-api.js';
 async function recoveryCommand({
   source = 'gh auth token',
   failedRefresh = false,
+  rotatedId = 1,
   deniedAfterRefresh = false,
   dryRun = false,
   status = 403,
@@ -19,6 +20,7 @@ async function recoveryCommand({
   const clientTokens = [];
   const denied = {
     ...api.rest,
+    request: async () => ({ login: 'alice', id: refreshed ? rotatedId : 1 }),
     send: (path, options) =>
       path.includes('/orgs/') && (!refreshed || deniedAfterRefresh)
         ? Promise.resolve({ status, ok: false })
@@ -113,6 +115,16 @@ describe('organization secret scope recovery', () => {
       expect(result.code).toBe(3);
       expect(result.attempts).toBe(1);
       expect(result.output + result.errors).not.toContain('private-value');
+    }
+  });
+
+  it('stops before reading or writing a secret if refresh changes users or loses identity evidence', async () => {
+    for (const rotatedId of [2, null]) {
+      const result = await recoveryCommand({ rotatedId, verb: 'ensure' });
+      expect(result.code).toBe(3);
+      expect(result.reads).toBe(0);
+      expect(result.secrets.size).toBe(0);
+      expect(result.errors).toContain('Select again');
     }
   });
 

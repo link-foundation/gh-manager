@@ -31,6 +31,7 @@ export {
 } from './patterns.js';
 export { createRestClient, GitHubApiError } from './github/rest.js';
 export { parseRepoSpec, repoSlug } from './github/repo.js';
+export { resolveActor } from './github/actor.js';
 export { resolveToken } from './github/token.js';
 export { createPackageGateway } from './packages/gateway.js';
 export { createSecurityGateway } from './security/gateway.js';

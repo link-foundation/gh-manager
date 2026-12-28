@@ -12,6 +12,8 @@ import { URL } from 'node:url';
 
 import { EXIT_CODES, CliError, exitCodeForError } from '../exit-codes.js';
 import { DOMAINS, findDomain } from '../domains/index.js';
+import { resolveSettings } from '../config.js';
+import { resolveActor } from '../github/actor.js';
 import { parseArgs } from './args.js';
 import { createRunContext } from './context.js';
 import { formatDomainUsage, formatUsage } from './usage.js';
@@ -129,6 +131,68 @@ async function handleHelp({ positionals, flags, domains, stdout }) {
   return null;
 }
 
+function select({ domain, verbName, targets, flags, env, home, deps }) {
+  const status = domain.name === 'auth' && verbName === 'status';
+  if ((flags.apiOnly && !status) || (flags.apiOnly && flags.sameUser)) {
+    throw new CliError(
+      '--api-only requires auth status without --same-user.',
+      EXIT_CODES.USAGE
+    );
+  }
+  if (
+    (domain.name === 'config' || (domain.name === 'auth' && !status)) &&
+    flags.actor === undefined &&
+    flags.resume === undefined &&
+    flags.choice === undefined &&
+    flags.host === undefined
+  ) {
+    return { token: { token: null, source: null } };
+  }
+  const settings = resolveSettings({ flags, env, home });
+  const scope = Object.fromEntries(
+    Object.entries(flags)
+      .filter(
+        ([key]) =>
+          !['choice', 'resume', 'json', 'verbose', 'token'].includes(key)
+      )
+      .sort()
+  );
+  return resolveActor({
+    ...deps,
+    ...flags,
+    env,
+    home,
+    appDir: settings.appDir,
+    operation: JSON.stringify([
+      domain.name,
+      verbName,
+      targets,
+      settings,
+      scope,
+    ]),
+  }).then((result) => ({ ...result, settings }));
+}
+
+function needsMatchingUser(flags, domain, verbName) {
+  return flags.sameUser && !(domain.name === 'auth' && verbName === 'status');
+}
+
+function printSelection(result, stdout, json) {
+  if (json || !process.stdout.isTTY) {
+    stdout(JSON.stringify(result));
+    return;
+  }
+  stdout('Select a GitHub API actor on github.com:');
+  for (const { number, label } of result.choices) {
+    stdout(`${number}. ${label} (gh)`);
+  }
+  stdout(
+    `Repeat the command with --resume ${
+      result.resume
+    } --choice NUMBER (0 cancels).`
+  );
+}
+
 /**
  * Run one gh-manager command line.
  * @param {string[]} argv - Arguments after the executable and script
@@ -174,7 +238,21 @@ export async function runCli(
       ? [domain.defaultVerb, ...rest]
       : rest;
     const verb = requireVerb(domain, verbName);
+    const selection = await select({
+      domain,
+      verbName,
+      targets,
+      flags,
+      env,
+      home,
+      deps,
+    });
+    if (selection.status === 'selection_required') {
+      printSelection(selection, stdout, flags.json);
+      return EXIT_CODES.SELECTION_REQUIRED;
+    }
     const context = createRunContext({
+      selection,
       targets,
       flags,
       env,
@@ -185,6 +263,9 @@ export async function runCli(
     });
 
     try {
+      if (needsMatchingUser(flags, domain, verbName)) {
+        await context.requireSameUser();
+      }
       return (await verb.run(context)) ?? EXIT_CODES.SUCCESS;
     } finally {
       await context.close();

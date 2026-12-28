@@ -229,6 +229,7 @@ export declare const EXIT_CODES: {
   readonly NO_MATCHES: 4;
   readonly ABORTED: 5;
   readonly VERIFICATION_FAILED: 6;
+  readonly SELECTION_REQUIRED: 7;
 };
 
 /** Error carrying an explicit exit code. */
@@ -378,11 +379,50 @@ export declare const createRestClient: (options?: {
   baseUrl?: string;
 }) => RestClient;
 
+export interface GitHubActor {
+  host: 'github.com';
+  login: string;
+  id: number;
+  role: 'bot' | 'user';
+}
+
+/** Use the same operation scope for selection and resume. */
+export declare const resolveActor: (options: {
+  operation: string;
+  actor?: string;
+  host?: 'github.com';
+  resume?: string;
+  choice?: number | string;
+  token?: string;
+  appDir?: string;
+  env?: Record<string, string | undefined>;
+}) => Promise<
+  | {
+      status: 'selection_required';
+      host: 'github.com';
+      resume: string;
+      expiresAt: number;
+      choices: {
+        number: number;
+        label: string;
+        provider: 'github';
+        method: 'gh';
+      }[];
+    }
+  | {
+      status: 'selected';
+      token: ReturnType<typeof resolveToken>;
+      rest?: RestClient;
+      actor?: GitHubActor;
+    }
+>;
+
 /** Find the API token, and say where it came from. */
 export declare const resolveToken: (options?: {
   token?: string;
   env?: Record<string, string | undefined>;
-  readCliToken?: () => string | null;
+  actor?: string;
+  readCliToken?: (actor?: string) => string | null;
 }) => { token: string | null; source: string | null };
 
 /** Reads and writes for the packages of one owner. */
