@@ -35,6 +35,7 @@ try {
   if (process.platform !== 'win32') {
     await checkHeaders(root);
   }
+  await checkXmlConsumers(root);
   const source = join(root, 'source');
   await mkdir(join(source, 'nested'), { recursive: true });
   const fixtures = new Map([
@@ -80,11 +81,41 @@ try {
   assert.deepEqual(temp.cleanupSync(), { files: 0, dirs: 1 });
   await assert.rejects(access(syncDirectory), { code: 'ENOENT' });
   console.log(
-    'Desktop consumers: ASAR packed/unpacked bytes and temp cleanup passed.'
+    'Desktop consumers: XML parsing, ASAR packed/unpacked bytes and temp cleanup passed.'
   );
 } finally {
   asar.uncacheAll();
   await rm(root, { recursive: true, force: true });
+}
+
+// Exercise the real sax consumers, including Android SDK metadata discovery.
+async function checkXmlConsumers(dir) {
+  const { parseXml } = require('builder-util-runtime');
+  const { parseStringPromise } = require('xml2js');
+  const sdk = require('native-run/dist/android/utils/sdk/xml.js');
+  const manifest = join(dir, 'package.xml');
+  const xml =
+    '<?xml version="1.0"?><repository><localPackage path="platforms;android-37">' +
+    '<display-name>SDK &amp; tools</display-name>' +
+    '<type-details><api-level>37</api-level></type-details></localPackage></repository>';
+  await writeFile(manifest, xml);
+  const metadata = await sdk.readPackageXml(manifest);
+  assert.equal(sdk.getAPILevelFromPackageXml(metadata), '37');
+  assert.equal(sdk.getPathFromPackageXml(metadata), 'platforms;android-37');
+  assert.equal(sdk.getNameFromPackageXml(metadata), 'SDK & tools');
+  const result = await parseStringPromise(xml);
+  assert.equal(
+    result.repository.localPackage[0].$.path,
+    'platforms;android-37'
+  );
+  const release = parseXml('<release><name><![CDATA[A & B]]></name></release>');
+  assert.equal(release.elements[0].value, 'A & B');
+  // Strict mode in sax 2 rejects duplicate attributes.
+  const invalid = '<release id="one" id="two"/>';
+  assert.throws(() => parseXml(invalid), /duplicate attribute/i);
+  await assert.rejects(parseStringPromise(invalid), /duplicate attribute/i);
+  await writeFile(manifest, invalid);
+  await assert.rejects(sdk.readPackageXml(manifest), /duplicate attribute/i);
 }
 
 // Use the same factory and install command as the Electron rebuild worker.

@@ -620,7 +620,7 @@ safe-buffer			5.1.2,5.2.1	5.1.2,5.2.1	5.1.2,5.2.1	5.1.2,5.2.1	5.2.1	readable-str
 safe-push-apply					1.0.0		1.0.0	removed
 safe-regex-test					1.1.0		1.1.0	removed
 sanitize-filename			1.6.5	1.6.5			1.6.5	current
-sax			1.1.4,1.8.1	1.1.4,1.8.1			2.0.1	builder-util-runtime@9.7.0 requires ^1.2.4 / elementtree@0.1.7 requires 1.1.4
+sax			1.1.4,1.8.1	2.0.1			2.0.1	current
 scheduler			0.23.2	0.28.0			0.28.0	current
 semver	7.8.6	7.8.6	6.3.2,7.8.6	7.8.6			7.8.6	current
 serialize-error			8.1.0	8.1.0			13.1.0	global-agent@4.1.11 requires ^8.1.0

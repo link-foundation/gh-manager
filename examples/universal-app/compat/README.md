@@ -53,3 +53,13 @@ compatible installer itself.
 On Linux and macOS, `scripts/check-desktop-compat.mjs` resolves node-gyp from
 rebuild and installs a small header fixture from a file and a loopback mirror.
 The Windows desktop job uses the same lock and exercises packaging separately.
+
+## XML parsing
+
+The app's development tools share sax 2.0.1. The [sax 2 upgrade guide](https://github.com/isaacs/sax-js/blob/v2.0.1/UPGRADING.md)
+retains the parser callbacks used by builder-util-runtime, elementtree and
+xml2js. Strict mode rejects duplicate XML attributes. The desktop probe tests
+all three consumers with valid metadata and malformed input. Remove the
+override when [electron-builder](https://github.com/electron-userland/electron-builder/issues/10844)
+and [native-run](https://github.com/ionic-team/native-run/issues/416) resolve
+the maintained parser themselves.

@@ -82,6 +82,7 @@
       "rimraf": "file:../../compat/temp-rimraf"
     },
     "glob@>=9 <15": "15.0.17",
-    "minimatch@>=7 <11": "11.0.28"
+    "minimatch@>=7 <11": "11.0.28",
+    "sax": "2.0.1"
   }
 }
