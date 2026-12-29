@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+### Minor Changes
+
+- 655a4cd: Add opt-in, read-only Actions secret diagnosis to Doctor. Correlate failed guards with effective secret metadata and distinguish inventory-only PR checks from provider audit results.
+
 ## 3.1.0
 
 ### Minor Changes
