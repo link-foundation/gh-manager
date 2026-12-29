@@ -60,7 +60,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
           rest.request(
             `${repoPath(repositoryTarget(target))}/actions/jobs/${id}`
           ),
-        { sleep, log }
+        { sleep, log, rest }
       );
     },
     jobLog(target, id) {

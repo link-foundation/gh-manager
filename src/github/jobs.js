@@ -27,12 +27,18 @@ export class JobsUnavailableError extends CliError {
 }
 
 /** Retry only reads: an ambiguous mutation must never be sent twice. */
-export async function retryJobRead(read, { sleep = delay, log } = {}) {
+export async function retryJobRead(read, { sleep = delay, log, rest } = {}) {
   for (let retry = 0; ; retry++) {
     try {
       return await read();
     } catch (error) {
-      if (!transient(error) || retry === 2) {
+      if (
+        rest?.readRetries ||
+        error.retryAfter ||
+        error.remaining === '0' ||
+        !transient(error) ||
+        retry === 2
+      ) {
         throw error;
       }
       log?.debug(
@@ -228,7 +234,7 @@ async function recoverJobs(rest, repo, id, attempt, read) {
 }
 
 export async function discoverJobs({ rest, repo, id, attempt, sleep, log }) {
-  const read = (operation) => retryJobRead(operation, { sleep, log });
+  const read = (operation) => retryJobRead(operation, { sleep, log, rest });
   const path = `${repoPath(repo)}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ''}/jobs`;
   try {
     return await read(() =>

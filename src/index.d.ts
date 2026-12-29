@@ -340,6 +340,10 @@ export declare class GitHubApiError extends Error {
   constructor(message: string, details: { status: number; path: string });
   status: number;
   path: string;
+  code?: string;
+  retryAfter?: string | null;
+  remaining?: string | null;
+  reset?: string | null;
 }
 
 /** Logs may be expired (410) or absent/deleted (404). No signed URLs are returned. */
@@ -350,17 +354,33 @@ export interface UnavailableLogs {
 }
 
 /** The subset of the GitHub API gh-manager reads. */
+export interface RestResponseDetails {
+  status: number;
+  retryAfter?: string | null;
+  remaining?: string | null;
+  reset?: string | null;
+}
+export interface RestRequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  onResponse?: (details: RestResponseDetails) => void;
+}
 export interface RestClient {
+  readonly readRetries?: number;
   hasToken: boolean;
   request: (
     path: string,
-    options?: { allowNotFound?: boolean; method?: string; body?: unknown }
+    options?: RestRequestOptions & { allowNotFound?: boolean }
   ) => Promise<unknown>;
   send: (
     path: string,
-    options?: { method?: string; body?: unknown; signal?: AbortSignal }
-  ) => Promise<{ status: number; ok: boolean; body: unknown }>;
-  text: (path: string) => Promise<string | UnavailableLogs>;
+    options?: RestRequestOptions
+  ) => Promise<RestResponseDetails & { ok: boolean; body: unknown }>;
+  text: (
+    path: string,
+    options?: { signal?: AbortSignal }
+  ) => Promise<string | UnavailableLogs>;
   listPackages: (options: {
     owner: PackageOwner;
     packageType: string;
@@ -377,6 +397,8 @@ export declare const createRestClient: (options?: {
   token?: string | null;
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Extra transient GET/HEAD attempts, 0 (default) to 3. */
+  readRetries?: number;
 }) => RestClient;
 
 export interface GitHubActor {
