@@ -11,6 +11,9 @@ async function inventory(rest, path) {
       {
         request: async (url) => {
           const body = await rest.request(url);
+          if (total !== undefined && body.total_count !== total) {
+            throw new Error('Secret inventory changed');
+          }
           total ??= body.total_count;
           return body;
         },
@@ -21,7 +24,8 @@ async function inventory(rest, path) {
     if (total !== undefined && total !== secrets.length) {
       return null;
     }
-    return new Set(secrets.map((item) => item.name.toUpperCase()));
+    const names = new Set(secrets.map((item) => item.name.toUpperCase()));
+    return names.size === secrets.length && !names.has('') ? names : null;
   } catch {
     return null;
   }

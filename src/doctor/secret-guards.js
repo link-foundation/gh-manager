@@ -89,7 +89,7 @@ export function workflowGuards(source) {
             (item) =>
               item.names.has(name) &&
               /\b(?:audit|scan)\b/i.test(item.step.name ?? item.script)
-          )?.step;
+          );
         const inventory = steps.find((item) =>
           /\binventory\b/i.test(item.step.name)
         )?.step;
@@ -101,7 +101,9 @@ export function workflowGuards(source) {
           line,
           guard,
           inventory,
-          audit,
+          audit: audit?.step,
+          guardSecretCount: candidate.names.size,
+          auditSecretCount: audit?.names.size,
           pushBranches: pushBranches(workflow),
         });
       }
@@ -159,7 +161,34 @@ function withinStep(text, step) {
   return !Number.isFinite(time) || (time >= start && time < end + 1000);
 }
 
-function signalFor({ job, guard, audit, name, matches }) {
+// GitHub prints commands and environment headers before the step executes.
+// A guard's literal message in this group is not evidence it fired.
+function* stepOutput(job, step, matches) {
+  let commands = false;
+  for (const match of matches) {
+    if (match.jobId !== job.id) {
+      continue;
+    }
+    const text = match.text.replace(/^\d{4}-\S+\s+/, '').trimStart();
+    if (text.startsWith('##[group]Run ')) {
+      commands = true;
+    }
+    if (text.startsWith('##[endgroup]')) {
+      commands = false;
+    }
+    if (
+      commands ||
+      /^(?:##\[(?:end)?group\]|(?:echo|printf|run)\b|# )/i.test(text)
+    ) {
+      continue;
+    }
+    if (withinStep(match.text, step)) {
+      yield { line: match.line, text };
+    }
+  }
+}
+
+function signalFor({ job, guard, audit, definition, matches }) {
   const failed =
     guard.conclusion === 'failure'
       ? guard
@@ -169,16 +198,13 @@ function signalFor({ job, guard, audit, name, matches }) {
   if (!failed || job.conclusion !== 'failure') {
     return {};
   }
+  const count =
+    failed === guard
+      ? definition.guardSecretCount
+      : definition.auditSecretCount;
   const step = job.steps.find((s) => s.number === failed.number);
-  const explicit = new RegExp(`\\b${name}\\b`, 'i');
-  for (const match of matches) {
-    if (match.jobId !== job.id || !withinStep(match.text, step)) {
-      continue;
-    }
-    const text = match.text.replace(/^\d{4}-\S+\s+/, '').trimStart();
-    if (/^(?:##\[group\]|(?:echo|printf|run|# )\b)/i.test(text)) {
-      continue;
-    }
+  const explicit = new RegExp(`\\b${definition.name}\\b`, 'i');
+  for (const { line, text } of stepOutput(job, step, matches)) {
     if (
       failed === guard &&
       explicit.test(text) &&
@@ -186,14 +212,15 @@ function signalFor({ job, guard, audit, name, matches }) {
         text
       )
     ) {
-      return { signal: 'missing-secret', logLine: match.line };
+      return { signal: 'missing-secret', logLine: line };
     }
     if (
-      /\b(?:401|403 forbidden|unauthorized|invalid (?:token|credentials)|bad credentials|token (?:expired|rejected)|authentication failed)\b/i.test(
+      (count === 1 || explicit.test(text)) &&
+      /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|403 forbidden|unauthorized|invalid (?:token|credentials)|bad credentials|token (?:expired|rejected)|authentication failed)\b/i.test(
         text
       )
     ) {
-      return { signal: 'rejected', logLine: match.line };
+      return { signal: 'rejected', logLine: line };
     }
   }
   return {};
@@ -245,7 +272,7 @@ export function observeGuard(definition, { jobs, run, base, matches = [] }) {
     guard,
     audit,
     matches,
-    name: definition.name,
+    definition,
   });
   const runUrl = `${base}/actions/runs/${run.id}`;
   return {

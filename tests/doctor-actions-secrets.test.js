@@ -254,6 +254,31 @@ describe('Doctor secret evidence and CLI', () => {
       expect(entry.findings).toEqual([]);
     }
   });
+  it('discards command groups and numeric inventory data in the same second', async () => {
+    const log = [
+      '{"part":401}',
+      '##[group]Run check',
+      'if test -z "$TOKEN"; then echo "::error::Please set PROVIDER_ACCESS"; fi',
+      '##[endgroup]',
+      '##[error]Network failed',
+    ].join('\n');
+    const entry = await scan({ log });
+    expect(entry.findings).toEqual([]);
+  });
+  it('requires named rejection evidence when multiple credentials are in scope', async () => {
+    const source = workflow.replace(
+      '          CREDENTIAL:',
+      '          OTHER: ${{ secrets.OTHER }}\n          CREDENTIAL:'
+    );
+    const entry = await scan({
+      source,
+      own: [metadata],
+      guard: 'success',
+      audit: 'failure',
+      log: errorLog('401 Unauthorized'),
+    });
+    expect(entry.findings).toEqual([]);
+  });
   it('does not attribute unrelated PRs or ambiguous jobs', async () => {
     const entry = await scan({ mergeSha: prSha });
     expect(entry.actionsSecrets[0].pullRequest).toBe(undefined);
