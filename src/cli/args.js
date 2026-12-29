@@ -51,6 +51,7 @@ export const FLAG_SPECS = {
   pattern: { key: 'pattern', type: 'string' },
   regex: { key: 'regex', type: 'boolean' },
   all: { key: 'all', type: 'boolean' },
+  'actions-secrets': { key: 'actionsSecrets', type: 'boolean' },
   actions: { key: 'actions', type: 'boolean' },
   fix: { key: 'fix', type: 'boolean' },
   rerun: { key: 'rerun', type: 'boolean' },

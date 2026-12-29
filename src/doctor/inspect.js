@@ -4,6 +4,7 @@ import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { findSecurityFeature } from '../security/features.js';
 import { workflowRequirements } from './workflows.js';
+import { correlateSecrets } from './actions-secrets.js';
 import { logRequirements } from './logs.js';
 
 function combine(requirements) {
@@ -54,7 +55,7 @@ async function readFinding({ finding, advanced, repo, pages, settings }) {
 
 export async function inspectRepository(
   target,
-  { rest, log, repos, runs, pages, gateway }
+  { rest, log, repos, runs, pages, gateway, actionsSecrets }
 ) {
   const repo = repositoryTarget(target);
   const entry = {
@@ -69,6 +70,7 @@ export async function inspectRepository(
     throw new CliError('GitHub did not return a default branch.');
   }
   const requirements = [];
+
   try {
     const files = await repos.files(repo, {
       match: [
@@ -90,15 +92,37 @@ export async function inspectRepository(
   } catch (error) {
     entry.errors.push({ source: 'workflows', error: error.message });
   }
+  const latest = [];
   try {
     const failures = await runs.failuresForRepository(repo, {
       branch: metadata.default_branch,
+      onRun: (run, path) => latest.push({ run, path }),
     });
     for (const failure of failures) {
       if (failure.status === 'unknown') {
-        entry.errors.push({ source: 'logs', ...failure });
+        entry.errors.push({
+          source: 'logs',
+          ...failure,
+          ...(actionsSecrets ? { matches: undefined } : {}),
+        });
       }
       requirements.push(...logRequirements(failure));
+    }
+    if (actionsSecrets) {
+      // Do not include arbitrary workflow scripts or job output in this report.
+      for (const { evidence, setting } of requirements) {
+        evidence.text = setting;
+      }
+      await correlateSecrets({
+        entry,
+        repo,
+        metadata,
+        rest,
+        runs,
+        latest,
+        failures,
+        log,
+      });
     }
   } catch (error) {
     entry.errors.push({ source: 'logs', error: error.message });

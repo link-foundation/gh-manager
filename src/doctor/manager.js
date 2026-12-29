@@ -89,6 +89,7 @@ export function createDoctor({
     async scan(
       { repo, org, user } = {},
       {
+        actionsSecrets,
         fix = false,
         dryRun = false,
         rerun = true,
@@ -118,6 +119,7 @@ export function createDoctor({
             runs,
             pages,
             gateway,
+            actionsSecrets,
           });
           if (policy) {
             await auditBranchRules(entry, target, {
