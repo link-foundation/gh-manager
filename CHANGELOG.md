@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0
+
+### Minor Changes
+
+- 420cf5f: Retain queue, runner and attempt evidence during repair, back off unchanged
+  observations and resume monitoring without replaying CI. Compare selected jobs,
+  steps and pinned workflow identities across attempts. Distinguish invalid JSON
+  from missing data and opt into bounded transient GitHub read retries.
+
 ## 3.0.0
 
 ### Major Changes
