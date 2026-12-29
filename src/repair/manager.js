@@ -97,23 +97,7 @@ class RepairVerifier {
     if (timeout) {
       return timeout;
     }
-    const successful =
-      jobs.length > 0 &&
-      run.conclusion === 'success' &&
-      jobs.every(
-        (job) =>
-          (job.run_attempt === undefined ||
-            job.run_attempt === run.run_attempt) &&
-          (job.head_sha === undefined || job.head_sha === run.head_sha)
-      ) &&
-      names.every((name) => {
-        const matching = jobs.filter((job) => job.name === name);
-        return (
-          matching.length === 1 &&
-          matching[0].status === 'completed' &&
-          matching[0].conclusion === 'success'
-        );
-      });
+    const successful = verifiedJobs(run, jobs, names);
     return {
       status: successful ? 'success' : 'failure',
       success: successful,
@@ -554,4 +538,25 @@ async function addProgress(rest, options, details, run, jobs) {
     names: baseline.names,
     afterNames: names,
   });
+}
+
+function verifiedJobs(run, jobs, names) {
+  return (
+    jobs.length > 0 &&
+    run.conclusion === 'success' &&
+    jobs.every(
+      (job) =>
+        (job.run_attempt === undefined ||
+          job.run_attempt === run.run_attempt) &&
+        (job.head_sha === undefined || job.head_sha === run.head_sha)
+    ) &&
+    names.every((name) => {
+      const matching = jobs.filter((job) => job.name === name);
+      return (
+        matching.length === 1 &&
+        matching[0].status === 'completed' &&
+        matching[0].conclusion === 'success'
+      );
+    })
+  );
 }

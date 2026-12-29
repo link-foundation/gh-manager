@@ -126,10 +126,96 @@ and timeout cannot become success. Results include `runId`, `runAttempt`, `sha`,
 while another job keeps the overall run conclusion failed; that result remains
 `success:false`.
 
+### Observing active runs
+
+`repair verify` waits up to ten minutes by default. The initial interval is
+two seconds. Unchanged observations double the interval up to one minute
+(or the caller's interval if longer). Changes to the attempt, run status,
+update time, conclusion, job state or runner reset the delay. The CLI accepts
+`--timeout` and `--interval` in seconds. The API and evidence file use
+milliseconds. Identical concurrent calls to one verifier share an operation.
+Concurrent observers sharing a REST client also share in-flight run reads.
+No completed response is cached for a later pre-write check.
+
+The response retains `runStatus`, `createdAt`, `startedAt`, `updatedAt` and
+`runAttempt`. A timeout includes `acquisition` from that attempt's jobs.
+
+| Value           | Evidence                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| `no-jobs-yet`   | A complete empty list                                                                           |
+| `jobs-listed`   | Jobs exist without an observed active runner                                                    |
+| `runner-active` | An in-progress job or runner assignment                                                         |
+| `unavailable`   | Incomplete, inaccessible or unobserved inventory, including a zero-timeout run-only observation |
+
+An unchanged queued run without runner evidence at the deadline reports
+`reason: 'stalled-queue'` when inventory is available. A server pause beyond
+the deadline reports `rate-limited`. The poller respects Retry-After, waits for
+exhausted budgets to reset and spaces out reads when the budget is low.
+No timeout dispatches or cancels work.
+
+When the run ID is known, retain the returned `resume` object. Pass it to
+`verifier.monitor(result.resume, { timeout: 600000 })` or save the entire
+JSON result and run `gh-manager repair monitor result.json --json`. Monitoring
+only reads GitHub. It checks the recorded run ID, workflow, SHA when known,
+attempt boundary and any selected job names. Before job selection, a reference
+tracks the overall run. A dispatch that returned no ID and could not be
+uniquely attributed has no safe reference.
+
+### Comparing selected job chains
+
+```sh
+gh-manager runs progress owner/project 123456 --job 'prepare / publish' --before-attempt 1 --after-attempt 2 --json
+gh-manager repair verify evidence.json --dry-run --progress --json
+node examples/compare-actions-attempts.js owner/project 123456 'prepare / publish'
+```
+
+`runs.progress(repo, runId, { jobNames, beforeAttempt, afterAttempt })`
+defaults to the latest and preceding attempts. Repeat `--job` for multiple
+exact names. Set `progress: true` in repair evidence or pass `--progress`.
+Dry runs compare the caller's selected IDs to the current selection and
+describe the planned operation. A real repair keeps the caller's original
+job even if GitHub assigns a replacement ID. For renamed jobs, provide
+`jobNames` in the same order as the affected jobs.
+
+Each comparison contains `before` and `after`, job and numbered step
+identifiers, caller repository, workflow path, SHA, branch, event and attempt.
+Unique step names connect the two attempts even if numbering changes.
+`recoveredSteps` requires explicit success. `remainingFailures` persisted,
+`newFailures` appeared, and `unresolved` contains earlier failures now missing,
+skipped or unfinished. Duplicate identities are ambiguous. Insufficient
+evidence is unavailable. These states never imply a successful repair.
+
+The workflow chain follows static job calls in pinned workflow files,
+including local `./` and `$/` calls. Referenced workflows are reported
+separately because siblings can appear in any order. Dynamic or inaccessible
+calls may remain unresolved. The selected job's check supplies failure
+annotations from the first 100 entries, flagged when possibly truncated.
+Messages are limited to 1000 characters after credential and URL query
+redaction. Raw details and full logs are excluded. Private repositories
+need Actions read access, plus Contents for workflow resolution and Checks
+for annotations. Interpreting provider-specific failures stays with the caller.
+
+### Transient reads
+
+Use `createRestClient({ token, readRetries: 1 })` to allow one extra read.
+The range is 0 (default) to 3. GET and HEAD share a budget across transport
+and decoding. Retryable conditions include recognized socket and timeout
+codes, invalid JSON, HTTP 408, 429 and 5xx. Backoff starts at 250 ms and
+doubles. Server delays over five seconds are surfaced to the caller.
+The configured budget replaces the job service's default 5xx retry loop.
+Pass `{ signal }` to `request`, `send` or `text` to cancel transport and backoff.
+Writes, aborts and access denials never trigger transport replay.
+
+Invalid JSON on a successful data read raises `GitHubApiError` with
+`code: 'INVALID_JSON'` and the original HTTP status. Network errors expose
+only allowlisted codes or `TRANSPORT_ERROR`. No response fragment or raw
+cause is attached. HTTP 204, 205, empty mutation responses and explicitly
+allowed 404s still return null.
+
 ### Job-list infrastructure recovery
 
 `createRunManager({ rest, log }).jobs(repo, runId)` preserves its array result.
-Both latest-view and `.jobs(repo, runId, { attempt })` reads retry transient HTTP
+By default, both latest-view and `.jobs(repo, runId, { attempt })` reads retry transient HTTP
 5xx failures twice (250 ms, then 500 ms). Mutations and authorization errors are
 never automatically retried. Debug messages use the optional logger and are off
 by default.
