@@ -1,3 +1,4 @@
+import { matchesTarget } from './evidence.js';
 import { observe, pollActions } from '../github/polling.js';
 import { GitHubApiError, repoPath } from '../github/rest.js';
 import { JobsUnavailableError } from '../github/jobs.js';
@@ -33,6 +34,9 @@ export function evidence(run = {}, jobs = []) {
 }
 
 function acquired(job) {
+  if (job.status === 'completed') {
+    return false;
+  }
   return (
     job.runner_id > 0 ||
     Boolean(job.runner_name) ||
@@ -80,11 +84,15 @@ async function activeJobs(rest, repo, run, headers, limited) {
 }
 
 async function snapshot(service, options, headers, limited) {
-  const { repo, runId, previousAttempt = 0, input, final } = options;
+  const { repo, runId, previousAttempt, input, final } = options;
   const run = await service.runs.get(repo, runId, headers);
   const unknown = { run, jobs: [], acquisition: 'unavailable' };
   if (limited() || !run?.run_attempt || run.id !== runId) {
     return unknown;
+  }
+  if (final && !matchesTarget(run, input.workflow, options.expectedSha)) {
+    // Stop immediately so finish() can report the mismatch without inspecting unrelated jobs.
+    return { run, stable: true };
   }
   if (run.status === 'completed') {
     if (run.run_attempt <= previousAttempt) {
@@ -127,7 +135,8 @@ export async function waitForRun(service, options) {
     ...service,
     deadline,
     interval: input.interval,
-    read: (headers, limited) => snapshot(service, options, headers, limited),
+    read: (headers, limited) =>
+      snapshot(service, { ...options, previousAttempt }, headers, limited),
     accept: (value) => value.stable,
   }).catch((error) => {
     if (

@@ -113,6 +113,10 @@ export function matchesWorkflow(run, workflow) {
   );
 }
 
+export function matchesTarget(run, workflow, sha) {
+  return (!sha || run.head_sha === sha) && matchesWorkflow(run, workflow);
+}
+
 export function validateRun(run, jobs, input) {
   if (!matchesWorkflow(run, input.workflow)) {
     throw new CliError(

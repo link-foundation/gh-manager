@@ -10,23 +10,27 @@ export function observe(rest, path, onResponse) {
   }
   const reads = pending.get(rest);
   if (!reads.has(path)) {
-    const listeners = new Set();
-    const result = Promise.resolve()
+    const read = { listeners: new Set() };
+    read.result = Promise.resolve()
       .then(() =>
         rest.request(path, {
           onResponse(details) {
-            for (const notify of listeners) {
+            read.details = details;
+            for (const notify of read.listeners) {
               notify(details);
             }
           },
         })
       )
       .finally(() => reads.delete(path));
-    reads.set(path, { listeners, result });
+    reads.set(path, read);
   }
   const read = reads.get(path);
   if (onResponse) {
     read.listeners.add(onResponse);
+    if (read.details) {
+      onResponse(read.details);
+    }
   }
   return read.result;
 }
@@ -52,6 +56,7 @@ function state(value) {
 function rateLimit(error) {
   return (
     error.status === 429 ||
+    (error.status === 503 && error.retryAfter) ||
     (error.status === 403 &&
       (error.retryAfter || String(error.remaining) === '0'))
   );

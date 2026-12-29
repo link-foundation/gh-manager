@@ -76,7 +76,7 @@ function fixture({
     },
   });
   api.run.head_sha = oldSha;
-  return api;
+  return { ...api, fresh };
 }
 describe('workflow revision repair verification', () => {
   for (const oldResponse of [false, true]) {
@@ -108,6 +108,18 @@ describe('workflow revision repair verification', () => {
     });
     expect(result.status).toBe('success');
     expect(api.calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+  it('rejects a mismatched active new run before reading its jobs', async () => {
+    const api = fixture({ mismatch: true });
+    api.fresh.status = 'queued';
+    await assert.rejects(
+      createRepairVerifier({ rest: api.rest }).verify({
+        ...input,
+        newRunId: 9,
+      }),
+      /does not match/
+    );
+    assert.ok(!api.calls.some((call) => call.path.includes('/runs/9/')));
   });
   it('reports missing job permissions as a code prerequisite without changing repository defaults', async () => {
     const api = fixture({

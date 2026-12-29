@@ -12,7 +12,7 @@ import { JobsUnavailableError, validJob } from '../github/jobs.js';
 import {
   repairInput,
   monitorInput,
-  matchesWorkflow,
+  matchesTarget,
   validateRun,
   codePrerequisites,
 } from './evidence.js';
@@ -74,8 +74,7 @@ class RepairVerifier {
     const details = timeout ?? final;
     if (
       run &&
-      ((expectedSha && run.head_sha !== expectedSha) ||
-        !matchesWorkflow(run, input.workflow)) &&
+      !matchesTarget(run, input.workflow, expectedSha) &&
       (input.newRunId || !timeout)
     ) {
       if (input.newRunId) {
@@ -376,10 +375,7 @@ class RepairVerifier {
       if (timeout) {
         return { ...timeout, attempts };
       }
-      if (
-        current.head_sha !== expectedSha ||
-        !matchesWorkflow(current, input.workflow)
-      ) {
+      if (!matchesTarget(current, input.workflow, expectedSha)) {
         throw new JobsUnavailableError(
           repo,
           input.runId,
@@ -433,9 +429,7 @@ class RepairVerifier {
       attempts.push(result);
       if (
         !['success', 'failure'].includes(result.status) ||
-        !result.jobs.some(
-          (item) => item.name === name && item.conclusion === 'success'
-        )
+        !successfulSelection(result.jobs, name)
       ) {
         return combineAttempts(result, attempts);
       }
@@ -550,13 +544,15 @@ function verifiedJobs(run, jobs, names) {
           job.run_attempt === run.run_attempt) &&
         (job.head_sha === undefined || job.head_sha === run.head_sha)
     ) &&
-    names.every((name) => {
-      const matching = jobs.filter((job) => job.name === name);
-      return (
-        matching.length === 1 &&
-        matching[0].status === 'completed' &&
-        matching[0].conclusion === 'success'
-      );
-    })
+    names.every((name) => successfulSelection(jobs, name))
+  );
+}
+
+function successfulSelection(jobs, name) {
+  const matching = jobs.filter((job) => job.name === name);
+  return (
+    matching.length === 1 &&
+    matching[0].status === 'completed' &&
+    matching[0].conclusion === 'success'
   );
 }

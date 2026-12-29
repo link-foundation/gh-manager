@@ -4,7 +4,11 @@ import { repoSlug } from './repo.js';
 import { pages } from './discovery.js';
 import { delay } from '../verification.js';
 
-const transient = (error) => error.status >= 500 && error.status <= 599;
+const transient = (error) =>
+  error.status >= 500 &&
+  error.status <= 599 &&
+  !error.retryAfter &&
+  String(error.remaining) !== '0';
 
 /** A missing inventory is infrastructure evidence, never an empty green run. */
 export class JobsUnavailableError extends CliError {
@@ -32,13 +36,7 @@ export async function retryJobRead(read, { sleep = delay, log, rest } = {}) {
     try {
       return await read();
     } catch (error) {
-      if (
-        rest?.readRetries ||
-        error.retryAfter ||
-        error.remaining === '0' ||
-        !transient(error) ||
-        retry === 2
-      ) {
+      if (rest?.readRetries || !transient(error) || retry === 2) {
         throw error;
       }
       log?.debug(

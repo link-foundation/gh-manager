@@ -165,15 +165,25 @@ describe('repair polling and read-only resumption', () => {
     assert.deepEqual(sleeps, [10, 20, 10]);
   });
 
+  it('does not count a completed job with a runner ID as an active runner', async () => {
+    const { verifier } = polling('queued', [
+      { id: 3, status: 'completed', runner_id: 42 },
+      { id: 4, status: 'queued' },
+    ]);
+    const result = await verifier.verify({ ...evidence, timeout: 2000 });
+    assert.equal(result.acquisition, 'jobs-listed');
+    assert.equal(result.reason, 'stalled-queue');
+  });
+
   it('respects Retry-After and stops before a reset beyond the deadline', async () => {
     let time = 0;
     const times = [];
     const rest = createRestClient({
       fetch: async () => {
         times.push(time);
-        if (times.length === 1) {
+        if (times.length <= 2) {
           return new globalThis.Response(null, {
-            status: 429,
+            status: times.length === 1 ? 429 : 503,
             headers: { 'Retry-After': '12' },
           });
         }
@@ -195,8 +205,8 @@ describe('repair polling and read-only resumption', () => {
         time += ms;
       },
     });
-    const result = await verifier.verify({ ...evidence, timeout: 20000 });
-    assert.deepEqual(times, [0, 12000]);
+    const result = await verifier.verify({ ...evidence, timeout: 30000 });
+    assert.deepEqual(times, [0, 12000, 24000]);
     assert.equal(result.reason, 'rate-limited');
     assert.equal(result.runStatus, 'queued');
   });
