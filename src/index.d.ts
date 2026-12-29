@@ -877,7 +877,7 @@ export interface RunManager {
       beforeAttempt?: number;
       afterAttempt?: number;
     }
-  ): Promise<import('./repair/types.js').JobProgress[]>;
+  ): Promise<JobProgress[]>;
   failuresForRepository(
     target: Repository | string,
     options?: { branch?: string; grep?: string[] }
@@ -1488,4 +1488,11 @@ export declare function createVariableManager(
 ): VariableManager;
 export { createVariableManager as variables };
 
-export * from './repair/types.js';
+import type { JobProgress, RepairVerifier } from './repair/types.d.ts';
+export type * from './repair/types.d.ts';
+
+export declare function createRepairVerifier(
+  options: GitHubServiceOptions & {
+    sleep?: (ms: number) => Promise<void> | void;
+  }
+): RepairVerifier;

@@ -1,9 +1,4 @@
-import type {
-  Repository,
-  WorkflowStep,
-  JobDiscovery,
-  GitHubServiceOptions,
-} from '../index.js';
+import type { Repository, WorkflowStep, JobDiscovery } from '../index.d.ts';
 
 /** The caller supplies honest verification evidence; dry runs cannot authorize CI. */
 export interface RepairChange {
@@ -97,17 +92,13 @@ export interface RepairVerificationResult {
   }[];
   attempts?: Omit<RepairVerificationResult, 'repository' | 'workflow'>[];
 }
-export declare function createRepairVerifier(
-  options: GitHubServiceOptions & {
-    sleep?: (ms: number) => Promise<void> | void;
-  }
-): {
+export interface RepairVerifier {
   monitor(
     reference: RunReference,
     options?: { timeout?: number; interval?: number }
   ): Promise<RepairVerificationResult>;
   verify(input: RepairVerificationInput): Promise<RepairVerificationResult>;
-};
+}
 
 export type EvidenceStatus = 'available' | 'ambiguous' | 'unavailable';
 export interface JobSnapshot {
