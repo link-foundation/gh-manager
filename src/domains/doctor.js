@@ -56,6 +56,7 @@ async function diagnose(context) {
   const result = await doctor.scan(
     { repo: targets[0], org: flags.org, user: flags.users?.[0] },
     {
+      actionsSecrets: Boolean(flags.actionsSecrets),
       fix: Boolean(flags.fix),
       dryRun: Boolean(flags.dryRun),
       rerun: flags.rerun !== false,
@@ -80,11 +81,12 @@ export const doctorDomain = {
   summary: 'Diagnose CI repository settings from workflows and failing logs',
   defaultVerb: 'scan',
   usage: [
-    'gh-manager doctor <owner>/<repo> [--fix --yes] [--no-rerun] [--dry-run] [--json]',
+    'gh-manager doctor <owner>/<repo> [--actions-secrets] [--fix --yes] [--no-rerun] [--dry-run] [--json]',
     'gh-manager doctor --user <login>',
     'gh-manager doctor --org <organization> [--fix --yes]',
     'gh-manager doctor <owner>/<repo> --from .github/main-ruleset.json [--branch main] [--ruleset <id>] [--fix --yes]',
     '',
+    '--actions-secrets checks failed secret guards and audit coverage using read-only metadata.',
     '--from compares a reviewed scoped ruleset with the effective repository, organization and classic rules on the branch;',
     'missing or mis-bound required checks become findings and --fix repairs the existing ruleset without widening its scope.',
     'Ruleset repairs never rerun workflows.',
@@ -101,6 +103,7 @@ function printReport(context, result) {
   for (const entry of result.repositories) {
     context.log.info(entry.repository);
     printFindings(context, entry);
+    printSecrets(context, entry);
     for (const warning of entry.branchRules?.warnings ?? []) {
       context.log.warn(`  ${warning}`);
     }
@@ -123,6 +126,39 @@ function printFindings(context, entry) {
     );
     for (const evidence of finding.evidence) {
       context.log.info(`    ${evidenceLine(evidence)}`);
+    }
+  }
+}
+
+function printSecrets(context, entry) {
+  for (const item of entry.actionsSecrets ?? []) {
+    context.log.info(`  ${item.workflow}:${item.line} ${item.name}`);
+    if (item.scopes) {
+      context.log.info(
+        Object.entries(item.scopes)
+          .map(([scope, state]) => `    ${scope} ${state}`)
+          .join('')
+      );
+    }
+    for (const run of [item.defaultRun, item.pullRequest].filter(Boolean)) {
+      context.log.info(
+        `    ${run.event} ${run.branch} ${run.job} — ${run.coverage} ${run.jobUrl} ${run.commitUrl}`
+      );
+      if (run.jobCondition) {
+        context.log.info(`      Job condition ${run.jobCondition}`);
+      }
+      for (const step of [run.inventory, run.guard, run.audit].filter(
+        Boolean
+      )) {
+        context.log.info(
+          `      ${step.number}. ${step.name} — ${step.conclusion}${step.condition ? ` if ${step.condition}` : ''}`
+        );
+      }
+    }
+    if (item.tip) {
+      context.log.info(
+        `    Branch tip ${item.tip.commitUrl} (${item.tip.checkRuns ?? 'unknown'} checks)`
+      );
     }
   }
 }

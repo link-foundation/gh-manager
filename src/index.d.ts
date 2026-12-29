@@ -790,6 +790,7 @@ export declare class JobsUnavailableError extends CliError {
   constructor(repo: Repository, id: number, reason: string, run?: WorkflowRun);
 }
 export interface RunListOptions {
+  headSha?: string;
   workflow?: string;
   branch?: string;
   status?: string;
@@ -880,7 +881,11 @@ export interface RunManager {
   ): Promise<JobProgress[]>;
   failuresForRepository(
     target: Repository | string,
-    options?: { branch?: string; grep?: string[] }
+    options?: {
+      branch?: string;
+      grep?: string[];
+      onRun?: (run: WorkflowRun, workflow?: string) => void;
+    }
   ): Promise<Array<RunFailure | RunUnknown>>;
   list(
     repo: Repository | string,
@@ -1322,82 +1327,8 @@ export declare function createPagesManager(options: {
   rest: RestClient;
   verificationTimeout?: number;
 }): PagesManager;
-export interface DoctorEvidence {
-  kind: 'file' | 'log';
-  file?: string;
-  runId?: number;
-  runUrl?: string;
-  jobId?: number;
-  job?: string;
-  jobAttempt?: number | null;
-  sha?: string | null;
-  source?: 'job-log';
-  line: number;
-  text: string;
-}
-export interface DoctorFinding {
-  setting: string;
-  current: string;
-  required: string;
-  evidence: DoctorEvidence[];
-  fixable: boolean;
-  resolved: boolean;
-  reason?: string;
-  error?: string;
-  result?: SecurityResult | PagesStatus;
-}
-export interface DoctorRepository {
-  repository: string;
-  findings: Array<DoctorFinding | BranchRulesFinding>;
-  /** Present when the scan was given a reviewed ruleset (`policy`). */
-  branchRules?: Pick<
-    RulesetDriftPlan,
-    | 'branch'
-    | 'headSha'
-    | 'action'
-    | 'ruleset'
-    | 'checks'
-    | 'changes'
-    | 'warnings'
-    | 'fallback'
-  > & { readBack?: RulesetDriftResult['readBack'] };
-  errors: Array<Record<string, unknown>>;
-  reruns: Array<{
-    runId: number;
-    status: 'requested' | 'skipped';
-    reason?: string;
-    runUrl?: string;
-    jobId?: number;
-    job?: string;
-    runAttempt?: number;
-  }>;
-}
-export interface DoctorReport {
-  repositories: DoctorRepository[];
-  dryRun: boolean;
-  fix: boolean;
-  remaining: number;
-  exitCode: number;
-}
-export interface Doctor {
-  scan(
-    target: { repo?: Repository | string; org?: string; user?: string },
-    options?: {
-      fix?: boolean;
-      dryRun?: boolean;
-      rerun?: boolean;
-      includeArchived?: boolean;
-      includeForks?: boolean;
-      /** Reviewed scoped ruleset to compare with each repository's branch. */
-      policy?: ScopedRulesetDocument;
-      branch?: string;
-      rulesetId?: number;
-      confirm?: (
-        plan: Array<DoctorFinding & { repository: string }>
-      ) => boolean | Promise<boolean>;
-    }
-  ): Promise<DoctorReport>;
-}
+import type { Doctor } from './doctor/types.d.ts';
+export type * from './doctor/types.d.ts';
 export declare function createDoctor(options: {
   rest: RestClient;
   log?: { debug: (message: string) => void };

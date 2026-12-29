@@ -2,13 +2,17 @@ import { parseDocument } from 'yaml';
 import { CliError } from '../exit-codes.js';
 import { repoPath } from '../github/rest.js';
 
+export function secretReferences(value) {
+  const reference =
+    /\bsecrets\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_]*)|\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])/g;
+  return [...String(value).matchAll(reference)].map((match) =>
+    (match[1] ?? match[2]).toUpperCase()
+  );
+}
+
 export function hasReference(value, name) {
   if (typeof value === 'string') {
-    const reference =
-      /\bsecrets\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_]*)|\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])/g;
-    return [...value.matchAll(reference)].some((match) =>
-      [name].flat().includes((match[1] ?? match[2]).toUpperCase())
-    );
+    return secretReferences(value).some((key) => [name].flat().includes(key));
   }
   return (
     value &&

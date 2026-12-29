@@ -405,6 +405,7 @@ gh-manager package permissions list --pattern 'box*' --org link-foundation
 
 ```bash
 gh-manager doctor owner/repo
+gh-manager doctor owner/repo --actions-secrets --json
 gh-manager doctor --user konard
 gh-manager doctor --org link-foundation --json
 gh-manager doctor --org link-foundation --fix --yes
@@ -434,6 +435,36 @@ enabling default setup would block that workflow's uploads.
 for the selected branch (`--branch`, `--ruleset`) to each scanned repository.
 Its findings have `source: "branch-rules"`; `--fix` applies the same
 scope-preserving ruleset repair and never reruns workflows for it.
+
+#### Actions secret diagnosis
+
+Use `--actions-secrets` or `doctor.scan({ repo }, { actionsSecrets: true })`
+to discover secret names from explicit workflow guards. Each repository's
+`actionsSecrets` report links the default-branch run, job, and commit separately
+from the branch tip and its check count. Doctor reads the workflow at the
+run SHA, matches the job and steps, and reports branch and event conditions.
+When the commit identifies a single merged PR, Doctor compares the same
+workflow, job key and secret at that PR head.
+
+`inventory-only` means inventory passed while the guard and provider audit
+were skipped. Only a completed audit step supplies an audit result.
+`audit-failed` reports the step outcome and does not identify a vulnerability.
+Ambiguous or unavailable step evidence cannot establish an audit verdict.
+
+A failed guard naming the secret or authentication rejection in a matching
+failed step triggers a metadata check. Doctor checks static environments,
+repository and inherited names, and organization visibility when needed.
+`missing` requires readable inventories. `inaccessible` covers incomplete
+access and organization secrets unavailable to the repository.
+`present-but-unavailable` means the guard reported an absent value despite
+current metadata. `present-but-rejected` requires authentication failure
+evidence. Metadata describes current configuration and cannot verify a value
+or prove what was configured during a past run.
+
+These findings are manual, even with `--fix`. Doctor never provisions an
+account, writes a secret, or requests a rerun for a secret finding. After
+verifying configuration and access, rerun only the linked job. The report
+omits script and log contents. Other settings retain their usual repair behavior.
 
 ### pages
 

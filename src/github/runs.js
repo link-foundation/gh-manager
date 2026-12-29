@@ -122,7 +122,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
       }
       return lines;
     },
-    async failuresForRepository(target, { branch, grep = [] } = {}) {
+    async failuresForRepository(target, { branch, grep = [], onRun } = {}) {
       const repo = repositoryTarget(target);
       const defaultBranch =
         branch ?? (await rest.request(repoPath(repo))).default_branch;
@@ -143,6 +143,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
             retentionDays: Infinity,
             now,
             failedOnly: true,
+            onRun,
           });
           if (finding) {
             findings.push(finding);
@@ -182,6 +183,9 @@ async function workflowFailure(manager, target, workflow, options) {
     branch,
     limit: 1,
   });
+  if (latest) {
+    options.onRun?.(latest, workflow.path);
+  }
   if (latest?.conclusion !== 'failure') {
     return null;
   }
@@ -333,13 +337,13 @@ function listRuns(
   rest,
   log,
   target,
-  { workflow, branch, status, event, limit, onResponse } = {}
+  { workflow, branch, status, event, headSha, limit, onResponse } = {}
 ) {
   const base = `${repoPath(repositoryTarget(target))}/actions`;
   const path = workflow
     ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
     : `${base}/runs`;
-  const query = runFilters({ branch, status, event });
+  const query = runFilters({ branch, status, event, head_sha: headSha });
   log?.debug(`runs API: GET ${path}`);
   return pages(readerFor(rest, onResponse), path, 'workflow_runs', {
     query,
