@@ -1,52 +1,37 @@
+import { isDeepStrictEqual } from 'node:util';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { createRunManager } from '../github/runs.js';
+import { pollActions } from '../github/polling.js';
+import { evidence, waitForRun } from './monitor.js';
 import { delay } from '../verification.js';
 import { JobsUnavailableError, validJob } from '../github/jobs.js';
 import {
   repairInput,
+  monitorInput,
   matchesWorkflow,
   validateRun,
   codePrerequisites,
 } from './evidence.js';
 
-function evidence(run, jobs = []) {
-  return {
-    runId: run?.id ?? null,
-    runAttempt: run?.run_attempt ?? null,
-    sha: run?.head_sha ?? null,
-    conclusion: run?.conclusion ?? null,
-    runUrl: run?.html_url ?? null,
-    jobs: jobs.map(
-      ({
-        id,
-        name,
-        status,
-        conclusion,
-        html_url,
-        steps,
-        run_attempt,
-        head_sha,
-        discovery,
-      }) => ({
-        id,
-        name,
-        status,
-        conclusion,
-        url: html_url,
-        steps,
-        runAttempt: run_attempt ?? null,
-        sha: head_sha ?? null,
-        discovery,
-      })
-    ),
-  };
-}
-
 /** Verify the caller-selected workflow and retain final CI evidence. */
 class RepairVerifier {
+  pending = new Set();
+
+  shared(options, execute) {
+    for (const entry of this.pending) {
+      if (isDeepStrictEqual(entry.options, options)) {
+        return entry.promise;
+      }
+    }
+    const entry = { options };
+    entry.promise = execute().finally(() => this.pending.delete(entry));
+    this.pending.add(entry);
+    return entry.promise;
+  }
+
   constructor({ rest, log, now = Date.now, sleep = delay }) {
     Object.assign(this, {
       rest,
@@ -56,59 +41,42 @@ class RepairVerifier {
       runs: createRunManager({ rest, log, sleep }),
     });
   }
-  async waitFor(read, accept, deadline, interval) {
-    let result = await read();
-    while (!accept(result)) {
-      if (this.now() >= deadline) {
-        return { result, accepted: false };
-      }
-      await this.sleep(Math.min(interval, Math.max(0, deadline - this.now())));
-      result = await read();
-    }
-    return { result, accepted: true };
-  }
-  async finish({
-    repo,
-    input,
-    runId,
-    previousAttempt,
-    expectedSha,
-    names,
-    deadline,
-  }) {
-    const waited = await this.waitFor(
-      async () => {
-        const run = await this.runs.get(repo, runId);
-        if (run.run_attempt <= previousAttempt || run.status !== 'completed') {
-          return { run, jobs: [], stable: false };
-        }
-        const jobs = await this.runs.jobs(repo, runId, {
-          attempt: run.run_attempt,
-        });
-        const after = await this.runs.get(repo, runId);
-        const stable = [
-          'id',
-          'head_sha',
-          'run_attempt',
-          'status',
-          'conclusion',
-          'path',
-        ].every((key) => after[key] === run[key]);
-        return { run: after, jobs: stable ? jobs : [], stable };
-      },
-      ({ run, stable }) =>
-        stable &&
-        run.run_attempt > previousAttempt &&
-        run.status === 'completed',
-      deadline,
-      input.interval
+  monitor(reference, options = {}) {
+    return this.shared({ reference, options }, () =>
+      this.monitorAvailable(reference, options)
     );
-    const { run, jobs } = waited.result;
-    const final = evidence(run, jobs);
-    if (!waited.accepted) {
-      return { status: 'timeout', success: false, ...final };
+  }
+
+  async monitorAvailable(reference, options) {
+    const input = monitorInput(reference, options);
+    const repo = repositoryTarget(input.repo);
+    const result = await this.finish({
+      repo,
+      input,
+      runId: input.runId,
+      names: input.jobNames,
+      expectedSha: input.sha,
+      previousAttempt: input.previousAttempt,
+      deadline: this.now() + input.timeout,
+    });
+    return { repository: repoSlug(repo), workflow: input.workflow, ...result };
+  }
+
+  async finish(options) {
+    const { input, expectedSha, names } = options;
+    const {
+      run,
+      jobs,
+      timeout,
+      details: final,
+    } = await waitForRun(this, { ...options, final: true });
+    if (timeout) {
+      return timeout;
     }
-    if (run.head_sha !== expectedSha || !matchesWorkflow(run, input.workflow)) {
+    if (
+      (expectedSha && run.head_sha !== expectedSha) ||
+      !matchesWorkflow(run, input.workflow)
+    ) {
       return {
         status: 'verification-failed',
         success: false,
@@ -160,7 +128,11 @@ class RepairVerifier {
     }
     return run.head_sha;
   }
-  async verify(options) {
+  verify(options) {
+    return this.shared({ verify: options }, () => this.verifySelected(options));
+  }
+
+  async verifySelected(options) {
     try {
       return await this.verifyAvailable(options);
     } catch (error) {
@@ -226,21 +198,14 @@ class RepairVerifier {
       };
     }
     const deadline = this.now() + input.timeout;
-    const waiting = await this.waitFor(
-      () => this.runs.get(repo, input.runId),
-      (run) => run.status === 'completed',
+    const { run, timeout } = await waitForRun(this, {
+      repo,
+      input,
+      runId: input.runId,
       deadline,
-      input.interval
-    );
-    const run = waiting.result;
-    if (!waiting.accepted) {
-      return {
-        ...location,
-        status: 'timeout',
-        success: false,
-        reason: 'active-attempt',
-        ...evidence(run),
-      };
+    });
+    if (timeout) {
+      return { ...location, ...timeout };
     }
     const jobs = await this.runs.jobs(repo, input.runId);
     const selected = (
@@ -345,26 +310,28 @@ class RepairVerifier {
         return_run_details: true,
       },
     });
-    const located = await this.waitFor(
-      async () => {
-        if (dispatched?.workflow_run_id) {
-          return this.runs.get(repo, dispatched.workflow_run_id);
-        }
-        const candidates = (
-          await this.runs.list(repo, {
-            workflow: input.workflow,
-            event: 'workflow_dispatch',
-          })
-        ).filter(
-          (entry) => !previous.has(entry.id) && entry.head_sha === expectedSha
-        );
-        // Ambiguous concurrent dispatches cannot be attributed to this repair.
-        return candidates.length === 1 ? candidates[0] : null;
-      },
-      (candidate) => Boolean(candidate),
-      deadline,
-      input.interval
-    );
+    const located = dispatched?.workflow_run_id
+      ? { accepted: true, value: { id: dispatched.workflow_run_id } }
+      : await pollActions({
+          ...this,
+          deadline,
+          interval: input.interval,
+          read: async (onResponse) => {
+            const candidates = (
+              await this.runs.list(repo, {
+                workflow: input.workflow,
+                event: 'workflow_dispatch',
+                onResponse,
+              })
+            ).filter(
+              (entry) =>
+                !previous.has(entry.id) && entry.head_sha === expectedSha
+            );
+            // Ambiguous concurrent dispatches cannot be attributed to this repair.
+            return candidates.length === 1 ? candidates[0] : null;
+          },
+          accept: Boolean,
+        });
     if (!located.accepted) {
       return {
         status: 'timeout',
@@ -376,7 +343,7 @@ class RepairVerifier {
     return this.finish({
       repo,
       input,
-      runId: located.result.id,
+      runId: located.value.id,
       previousAttempt: 0,
       expectedSha,
       names: input.jobNames ?? names,
@@ -388,20 +355,16 @@ class RepairVerifier {
     // Job reruns include normal dependents; never widen to every failed job.
     const attempts = [];
     for (const name of names) {
-      const waiting = await this.waitFor(
-        () => this.runs.get(repo, input.runId),
-        (run) => run.status === 'completed',
+      const { run: current, timeout } = await waitForRun(this, {
+        repo,
+        input,
+        runId: input.runId,
+        expectedSha,
+        names,
         deadline,
-        input.interval
-      );
-      const current = waiting.result;
-      if (!waiting.accepted) {
-        return {
-          status: 'timeout',
-          success: false,
-          attempts,
-          ...evidence(current),
-        };
+      });
+      if (timeout) {
+        return { ...timeout, attempts };
       }
       if (
         current.head_sha !== expectedSha ||

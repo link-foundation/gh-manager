@@ -21,15 +21,16 @@ function validateChanges(changes) {
   }
 }
 
-function validateLocation({ workflow, runId, jobIds }) {
+function validateLocation({ workflow, runId, jobIds }, monitor = false) {
   if (
     typeof workflow !== 'string' ||
     !/^(?:\.github\/workflows\/)?[\w.-]+\.ya?ml$/.test(workflow) ||
     !Number.isSafeInteger(runId) ||
     runId <= 0 ||
-    !Array.isArray(jobIds) ||
-    !jobIds.length ||
-    jobIds.some((id) => !Number.isSafeInteger(id) || id <= 0)
+    (!monitor &&
+      (!Array.isArray(jobIds) ||
+        !jobIds.length ||
+        jobIds.some((id) => !Number.isSafeInteger(id) || id <= 0)))
   ) {
     throw new CliError(
       'Supply the affected workflow filename, runId and failed jobIds.',
@@ -185,4 +186,27 @@ export async function codePrerequisites(rest, repo, input, sha) {
     }
   }
   return { missing, dispatch: supportsDispatch(document.on) };
+}
+
+export function monitorInput(reference, { timeout = 600000, interval = 2000 }) {
+  const { previousAttempt = 0, jobNames = [], sha } = reference;
+  validateLocation(reference, true);
+  validatePolling(timeout, interval);
+  if (
+    !Number.isSafeInteger(previousAttempt) ||
+    previousAttempt < 0 ||
+    !Array.isArray(jobNames) ||
+    jobNames.some((name) => typeof name !== 'string' || !name) ||
+    (sha !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha))
+  ) {
+    throw new CliError('Invalid run monitoring reference.', EXIT_CODES.USAGE);
+  }
+  return {
+    ...reference,
+    workflow: reference.workflow.replace(/^\.github\/workflows\//, ''),
+    previousAttempt,
+    jobNames,
+    timeout,
+    interval,
+  };
 }

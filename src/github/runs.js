@@ -9,6 +9,7 @@ import {
 } from './discovery.js';
 import { createRepoManager } from './repos.js';
 import { expiredRun, unavailableLogs, validateRetentionDays } from './logs.js';
+import { observe } from './polling.js';
 import { failureReport } from './failure-report.js';
 import { discoverJobs, retryJobRead, JobsUnavailableError } from './jobs.js';
 
@@ -29,18 +30,12 @@ function runTarget(run, repo) {
 /** Stable Actions discovery service. Log results contain matched, redacted lines. */
 export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
   const manager = {
-    list(target, { workflow, branch, status, event, limit } = {}) {
-      const base = `${repoPath(repositoryTarget(target))}/actions`;
-      const path = workflow
-        ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
-        : `${base}/runs`;
-      const query = runFilters({ branch, status, event });
-      log?.debug(`runs API: GET ${path}`);
-      return pages(rest, path, 'workflow_runs', { query, limit });
-    },
-    get(target, id) {
-      return rest.request(
-        `${repoPath(repositoryTarget(target))}/actions/runs/${id}`
+    list: (target, options) => listRuns(rest, log, target, options),
+    get(target, id, onResponse) {
+      return observe(
+        rest,
+        `${repoPath(repositoryTarget(target))}/actions/runs/${id}`,
+        onResponse
       );
     },
     jobs(target, id, { attempt } = {}) {
@@ -327,4 +322,22 @@ function runFilters(filters) {
   return Object.fromEntries(
     Object.entries(filters).filter(([, value]) => value !== undefined)
   );
+}
+
+function listRuns(
+  rest,
+  log,
+  target,
+  { workflow, branch, status, event, limit, onResponse } = {}
+) {
+  const base = `${repoPath(repositoryTarget(target))}/actions`;
+  const path = workflow
+    ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
+    : `${base}/runs`;
+  const query = runFilters({ branch, status, event });
+  log?.debug(`runs API: GET ${path}`);
+  const reader = onResponse
+    ? { request: (url) => observe(rest, url, onResponse) }
+    : rest;
+  return pages(reader, path, 'workflow_runs', { query, limit });
 }

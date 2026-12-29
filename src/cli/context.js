@@ -125,6 +125,8 @@ export function createRunContext({
 
   return {
     targets,
+    now: deps.now,
+    sleep: deps.sleep,
     flags,
     settings,
     log,

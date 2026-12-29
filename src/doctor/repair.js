@@ -1,7 +1,7 @@
 import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { findSecurityFeature } from '../security/features.js';
-import { pollUntil } from '../verification.js';
+import { pollActions } from '../github/polling.js';
 import { JobsUnavailableError, validJob } from '../github/jobs.js';
 
 async function rerunCausalJobs(entry, repo, id, { runs, rest }) {
@@ -19,8 +19,8 @@ async function rerunCausalJobs(entry, repo, id, { runs, rest }) {
       continue;
     }
     names.add(selected.job);
-    const waited = await pollUntil({
-      read: () => runs.get(repo, id),
+    const waited = await pollActions({
+      read: (headers) => runs.get(repo, id, headers),
       accept: (run) =>
         run.status === 'completed' && run.run_attempt > previousAttempt,
       timeout: 600000,

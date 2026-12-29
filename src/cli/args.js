@@ -75,6 +75,7 @@ export const FLAG_SPECS = {
   rule: { key: 'rules', type: 'string', multiple: true },
   ruleset: { key: 'ruleset', type: 'number' },
   plan: { key: 'plan', type: 'string' },
+  interval: { key: 'interval', type: 'number' },
   timeout: { key: 'timeout', type: 'number' },
   json: { key: 'json', type: 'boolean' },
   verbose: { key: 'verbose', type: 'boolean' },
