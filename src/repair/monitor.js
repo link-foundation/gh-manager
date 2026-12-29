@@ -1,5 +1,6 @@
 import { observe, pollActions } from '../github/polling.js';
-import { repoPath } from '../github/rest.js';
+import { GitHubApiError, repoPath } from '../github/rest.js';
+import { JobsUnavailableError } from '../github/jobs.js';
 import { repoSlug } from '../github/repo.js';
 
 export function evidence(run = {}, jobs = []) {
@@ -82,7 +83,7 @@ async function snapshot(service, options, headers, limited) {
   const { repo, runId, previousAttempt = 0, input, final } = options;
   const run = await service.runs.get(repo, runId, headers);
   const unknown = { run, jobs: [], acquisition: 'unavailable' };
-  if (limited() || !run.run_attempt || run.id !== runId) {
+  if (limited() || !run?.run_attempt || run.id !== runId) {
     return unknown;
   }
   if (run.status === 'completed') {
@@ -92,7 +93,7 @@ async function snapshot(service, options, headers, limited) {
     if (!final) {
       return { run, stable: true };
     }
-    return completedSnapshot(service, repo, run, headers);
+    return completedSnapshot(service, repo, run, headers, limited);
   }
   if (input.timeout === 0) {
     return unknown;
@@ -100,12 +101,7 @@ async function snapshot(service, options, headers, limited) {
   try {
     const jobs = await activeJobs(service.rest, repo, run, headers, limited);
     if (jobs) {
-      const acquisition = jobs.some(acquired)
-        ? 'runner-active'
-        : jobs.length
-          ? 'jobs-listed'
-          : 'no-jobs-yet';
-      return { run, jobs, acquisition };
+      return { run, jobs, acquisition: acquisitionStatus(jobs) };
     }
   } catch (error) {
     if (error.name === 'AbortError') {
@@ -133,6 +129,18 @@ export async function waitForRun(service, options) {
     interval: input.interval,
     read: (headers, limited) => snapshot(service, options, headers, limited),
     accept: (value) => value.stable,
+  }).catch((error) => {
+    if (
+      !options.final ||
+      !(
+        error instanceof JobsUnavailableError || error instanceof GitHubApiError
+      )
+    ) {
+      throw error;
+    }
+    return {
+      failure: error.evidence?.reason ?? error.code ?? `http-${error.status}`,
+    };
   });
   const { run, jobs = [], acquisition = 'unavailable' } = result.value ?? {};
   const repository = repoSlug(repo);
@@ -154,13 +162,13 @@ export async function waitForRun(service, options) {
   if (result.accepted) {
     return { run, jobs, details };
   }
-  const reason = timeoutReason(run, result, acquisition);
+  const reason = result.failure ?? timeoutReason(run, result, acquisition);
   return {
     run,
     jobs,
     timeout: {
       ...details,
-      status: 'timeout',
+      status: result.failure ? 'infrastructure-unavailable' : 'timeout',
       success: false,
       reason,
       acquisition,
@@ -170,11 +178,15 @@ export async function waitForRun(service, options) {
   };
 }
 
-async function completedSnapshot(service, repo, run, headers) {
+async function completedSnapshot(service, repo, run, headers, limited) {
   const runId = run.id;
   const jobs = await service.runs.jobs(repo, runId, {
     attempt: run.run_attempt,
+    onResponse: headers,
   });
+  if (limited()) {
+    return { run };
+  }
   const after = await service.runs.get(repo, runId, headers);
   const stable = [
     'id',
@@ -197,4 +209,11 @@ function timeoutReason(run, result, acquisition) {
     : stalled
       ? 'stalled-queue'
       : 'active-attempt';
+}
+
+function acquisitionStatus(jobs) {
+  if (!jobs.length) {
+    return 'no-jobs-yet';
+  }
+  return jobs.some(acquired) ? 'runner-active' : 'jobs-listed';
 }

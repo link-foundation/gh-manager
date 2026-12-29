@@ -64,7 +64,7 @@ class RepairVerifier {
   }
 
   async finish(options) {
-    const { input, expectedSha, names, repo, baseline } = options;
+    const { input, expectedSha, names, baseline } = options;
     const {
       run,
       jobs,
@@ -72,34 +72,33 @@ class RepairVerifier {
       details: final,
     } = await waitForRun(this, { ...options, final: true });
     const details = timeout ?? final;
-    if (input.progress && baseline && details.reason !== 'rate-limited') {
-      details.progress = await compareJobs({
-        rest: this.rest,
-        repo,
-        before: baseline,
-        after:
-          run && run.run_attempt > options.previousAttempt
-            ? { run, jobs, attempt: run.run_attempt }
-            : null,
-        names: baseline.names,
-        afterNames: names,
-      });
+    if (
+      run &&
+      ((expectedSha && run.head_sha !== expectedSha) ||
+        !matchesWorkflow(run, input.workflow)) &&
+      (input.newRunId || !timeout)
+    ) {
+      if (input.newRunId) {
+        throw new CliError(
+          'Caller-started run does not match the updated revision/workflow.',
+          EXIT_CODES.VERIFICATION_FAILED
+        );
+      }
+      return {
+        ...details,
+        status: 'verification-failed',
+        success: false,
+        reason: 'run-revision-or-workflow-mismatch',
+      };
+    }
+    if (input.progress && baseline) {
+      await addProgress(this.rest, options, details, run, jobs);
     }
     if (timeout) {
       return timeout;
     }
-    if (
-      (expectedSha && run.head_sha !== expectedSha) ||
-      !matchesWorkflow(run, input.workflow)
-    ) {
-      return {
-        status: 'verification-failed',
-        success: false,
-        reason: 'run-revision-or-workflow-mismatch',
-        ...final,
-      };
-    }
     const successful =
+      jobs.length > 0 &&
       run.conclusion === 'success' &&
       jobs.every(
         (job) =>
@@ -305,17 +304,7 @@ class RepairVerifier {
         : await this.rerun(context);
     return { ...location, ...result };
   }
-  async monitorNew({ repo, input, expectedSha, names, deadline, baseline }) {
-    const started = await this.runs.get(repo, input.newRunId);
-    if (
-      started.head_sha !== expectedSha ||
-      !matchesWorkflow(started, input.workflow)
-    ) {
-      throw new CliError(
-        'Caller-started run does not match the updated revision/workflow.',
-        EXIT_CODES.VERIFICATION_FAILED
-      );
-    }
+  monitorNew({ repo, input, expectedSha, names, deadline, baseline }) {
     return this.finish({
       repo,
       input,
@@ -544,4 +533,25 @@ function dryRun({ location, run, selected, input, names, expectedSha }) {
         ? 'dispatch'
         : 'rerun-affected-jobs',
   };
+}
+
+async function addProgress(rest, options, details, run, jobs) {
+  if (
+    details.reason === 'rate-limited' ||
+    details.status === 'infrastructure-unavailable'
+  ) {
+    return;
+  }
+  const { baseline, repo, names, previousAttempt } = options;
+  details.progress = await compareJobs({
+    rest,
+    repo,
+    before: baseline,
+    after:
+      run && run.run_attempt > previousAttempt
+        ? { run, jobs, attempt: run.run_attempt }
+        : null,
+    names: baseline.names,
+    afterNames: names,
+  });
 }

@@ -39,10 +39,10 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
         onResponse
       );
     },
-    jobs(target, id, { attempt } = {}) {
+    jobs(target, id, { attempt, onResponse } = {}) {
       validateJobIds(id, attempt);
       return discoverJobs({
-        rest,
+        rest: readerFor(rest, onResponse),
         repo: repositoryTarget(target),
         id,
         attempt,
@@ -341,8 +341,17 @@ function listRuns(
     : `${base}/runs`;
   const query = runFilters({ branch, status, event });
   log?.debug(`runs API: GET ${path}`);
-  const reader = onResponse
-    ? { request: (url) => observe(rest, url, onResponse) }
+  return pages(readerFor(rest, onResponse), path, 'workflow_runs', {
+    query,
+    limit,
+  });
+}
+
+function readerFor(rest, onResponse) {
+  return onResponse
+    ? {
+        readRetries: rest.readRetries,
+        request: (path) => observe(rest, path, onResponse),
+      }
     : rest;
-  return pages(reader, path, 'workflow_runs', { query, limit });
 }
