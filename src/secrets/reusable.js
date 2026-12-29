@@ -8,8 +8,8 @@ import {
   workflowUsage,
 } from './workflows.js';
 
-function calledTarget(uses, repo, ref, recorded, pinned) {
-  const local = uses.match(/^\.\/\.github\/workflows\/([^/]+\.ya?ml)$/);
+export function calledTarget(uses, repo, ref, recorded, pinned) {
+  const local = uses.match(/^[.$]\/\.github\/workflows\/([^/]+\.ya?ml)$/);
   if (local) {
     if (pinned && !ref) {
       throw new Error('Run did not record the caller commit.');

@@ -13,6 +13,7 @@ export interface RepairChange {
   dryRun?: boolean;
 }
 export interface RepairVerificationInput {
+  progress?: boolean;
   repo: Repository | string;
   workflow: string;
   runId: number;
@@ -59,6 +60,7 @@ export interface RunReference {
   jobNames: string[];
 }
 export interface RepairVerificationResult {
+  progress?: JobProgress[];
   runStatus?: string | null;
   createdAt?: string | null;
   startedAt?: string | null;
@@ -106,3 +108,39 @@ export declare function createRepairVerifier(
   ): Promise<RepairVerificationResult>;
   verify(input: RepairVerificationInput): Promise<RepairVerificationResult>;
 };
+
+export type EvidenceStatus = 'available' | 'ambiguous' | 'unavailable';
+export interface JobSnapshot {
+  status: EvidenceStatus;
+  steps?: WorkflowStep[];
+  jobId?: number;
+  jobName?: string;
+  conclusion?: string | null;
+  runId?: number;
+  attempt?: number;
+  sha?: string;
+  workflowPath?: string;
+  caller?: string;
+  event?: string;
+  branch?: string;
+  referencedWorkflows?: { path: string; sha: string; ref?: string }[] | null;
+  workflow?: {
+    status: EvidenceStatus;
+    chain?: { callerJob: string; path: string; sha: string }[];
+  };
+  annotations?: {
+    status: 'available' | 'possibly-truncated' | 'unavailable';
+    checkRunId?: number;
+    failures?: { path: string; line: number; title: string; message: string }[];
+  };
+}
+export interface JobProgress {
+  name: string;
+  status: EvidenceStatus;
+  before: JobSnapshot;
+  after: JobSnapshot;
+  recoveredSteps?: WorkflowStep[];
+  remainingFailures?: WorkflowStep[];
+  newFailures?: WorkflowStep[];
+  unresolved?: WorkflowStep[];
+}

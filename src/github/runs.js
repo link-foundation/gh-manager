@@ -9,6 +9,7 @@ import {
 } from './discovery.js';
 import { createRepoManager } from './repos.js';
 import { expiredRun, unavailableLogs, validateRetentionDays } from './logs.js';
+import { runProgress } from './progress.js';
 import { observe } from './polling.js';
 import { failureReport } from './failure-report.js';
 import { discoverJobs, retryJobRead, JobsUnavailableError } from './jobs.js';
@@ -57,6 +58,10 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
           ),
         { sleep, log, rest }
       );
+    },
+    progress(target, id, options) {
+      validateJobIds(id);
+      return runProgress(manager, rest, repositoryTarget(target), id, options);
     },
     jobLog(target, id) {
       const path = `${repoPath(repositoryTarget(target))}/actions/jobs/${id}/logs`;

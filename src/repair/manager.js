@@ -4,6 +4,7 @@ import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { createRunManager } from '../github/runs.js';
+import { compareJobs } from '../github/progress.js';
 import { pollActions } from '../github/polling.js';
 import { evidence, waitForRun } from './monitor.js';
 import { delay } from '../verification.js';
@@ -63,13 +64,27 @@ class RepairVerifier {
   }
 
   async finish(options) {
-    const { input, expectedSha, names } = options;
+    const { input, expectedSha, names, repo, baseline } = options;
     const {
       run,
       jobs,
       timeout,
       details: final,
     } = await waitForRun(this, { ...options, final: true });
+    const details = timeout ?? final;
+    if (input.progress && baseline && details.reason !== 'rate-limited') {
+      details.progress = await compareJobs({
+        rest: this.rest,
+        repo,
+        before: baseline,
+        after:
+          run && run.run_attempt > options.previousAttempt
+            ? { run, jobs, attempt: run.run_attempt }
+            : null,
+        names: baseline.names,
+        afterNames: names,
+      });
+    }
     if (timeout) {
       return timeout;
     }
@@ -92,14 +107,14 @@ class RepairVerifier {
             job.run_attempt === run.run_attempt) &&
           (job.head_sha === undefined || job.head_sha === run.head_sha)
       ) &&
-      names.every((name) =>
-        jobs.some(
-          (job) =>
-            job.name === name &&
-            job.status === 'completed' &&
-            job.conclusion === 'success'
-        )
-      );
+      names.every((name) => {
+        const matching = jobs.filter((job) => job.name === name);
+        return (
+          matching.length === 1 &&
+          matching[0].status === 'completed' &&
+          matching[0].conclusion === 'success'
+        );
+      });
     return {
       status: successful ? 'success' : 'failure',
       success: successful,
@@ -143,6 +158,7 @@ class RepairVerifier {
     }
   }
   async selectedJobs(repo, run, jobs, ids) {
+    const originals = [];
     const selected = [];
     for (const id of ids) {
       let original = jobs.find((job) => job.id === id);
@@ -181,9 +197,13 @@ class RepairVerifier {
           run
         );
       }
+      originals.push(original);
       selected.push(matching[0]);
     }
-    return [...new Map(selected.map((job) => [job.id, job])).values()];
+    return {
+      originals,
+      current: [...new Map(selected.map((job) => [job.id, job])).values()],
+    };
   }
   async verifyAvailable(options) {
     const input = repairInput(options);
@@ -208,9 +228,27 @@ class RepairVerifier {
       return { ...location, ...timeout };
     }
     const jobs = await this.runs.jobs(repo, input.runId);
-    const selected = (
-      await this.selectedJobs(repo, run, jobs, input.jobIds)
-    ).filter((job) => job.conclusion !== 'success');
+    const { originals, current } = await this.selectedJobs(
+      repo,
+      run,
+      jobs,
+      input.jobIds
+    );
+    const selected = current.filter((job) => job.conclusion !== 'success');
+    const baseline = {
+      run,
+      jobs: originals,
+      names: current.map((job) => job.name),
+    };
+    if (input.progress && (input.dryRun || !selected.length)) {
+      location.progress = await compareJobs({
+        rest: this.rest,
+        repo,
+        before: baseline,
+        after: { run, jobs },
+        names: baseline.names,
+      });
+    }
     if (!selected.length) {
       return {
         ...location,
@@ -247,19 +285,16 @@ class RepairVerifier {
       return blocked;
     }
     if (input.dryRun) {
-      return {
-        ...location,
-        status: 'dry-run',
-        success: false,
-        sha: expectedSha,
-        operation: input.newRunId
-          ? 'monitor'
-          : input.codeChanged
-            ? 'dispatch'
-            : 'rerun-affected-jobs',
-      };
+      return dryRun({ location, run, selected, input, names, expectedSha });
     }
-    const context = { repo, input, run, jobs, names, expectedSha, deadline };
+    const context = {
+      repo,
+      input,
+      baseline: { ...baseline, names },
+      names,
+      expectedSha,
+      deadline,
+    };
     this.log?.debug(
       `repair: verified changes; checking ${input.workflow} at ${expectedSha}`
     );
@@ -270,7 +305,7 @@ class RepairVerifier {
         : await this.rerun(context);
     return { ...location, ...result };
   }
-  async monitorNew({ repo, input, expectedSha, names, deadline }) {
+  async monitorNew({ repo, input, expectedSha, names, deadline, baseline }) {
     const started = await this.runs.get(repo, input.newRunId);
     if (
       started.head_sha !== expectedSha ||
@@ -286,13 +321,14 @@ class RepairVerifier {
       input,
       runId: input.newRunId,
       previousAttempt: 0,
+      baseline,
       expectedSha,
       names: input.jobNames ?? names,
       deadline,
     });
   }
 
-  async dispatch({ repo, input, expectedSha, names, deadline }) {
+  async dispatch({ repo, input, expectedSha, names, deadline, baseline }) {
     const base = `${repoPath(repo)}/actions/workflows/${encodeURIComponent(input.workflow)}`;
     const previous = new Set(
       (
@@ -345,13 +381,14 @@ class RepairVerifier {
       input,
       runId: located.value.id,
       previousAttempt: 0,
+      baseline,
       expectedSha,
       names: input.jobNames ?? names,
       deadline,
     });
   }
 
-  async rerun({ repo, input, names, expectedSha, deadline }) {
+  async rerun({ repo, input, names, expectedSha, deadline, baseline }) {
     // Job reruns include normal dependents; never widen to every failed job.
     const attempts = [];
     for (const name of names) {
@@ -414,6 +451,7 @@ class RepairVerifier {
         repo,
         input,
         runId: input.runId,
+        baseline: { ...baseline, names: [name] },
         previousAttempt: current.run_attempt,
         expectedSha,
         names: [name],
@@ -426,17 +464,17 @@ class RepairVerifier {
           (item) => item.name === name && item.conclusion === 'success'
         )
       ) {
-        return { ...result, attempts };
+        return combineAttempts(result, attempts);
       }
     }
-    return {
-      ...(attempts.at(-1) ?? {
+    return combineAttempts(
+      attempts.at(-1) ?? {
         status: 'skipped',
         success: false,
         reason: 'jobs-no-longer-failed',
-      }),
-      attempts,
-    };
+      },
+      attempts
+    );
   }
 }
 
@@ -474,4 +512,36 @@ function verifyRerun({ before, current, expectedSha, job, repo, input }) {
       before
     );
   }
+}
+
+function combineAttempts(result, attempts) {
+  const progress = attempts.flatMap((attempt) => attempt.progress ?? []);
+  return { ...result, attempts, ...(progress.length ? { progress } : {}) };
+}
+
+function dryRun({ location, run, selected, input, names, expectedSha }) {
+  return {
+    ...location,
+    ...evidence(run, selected),
+    ...(input.newRunId
+      ? {
+          resume: {
+            repo: location.repository,
+            workflow: input.workflow,
+            runId: input.newRunId,
+            sha: expectedSha,
+            previousAttempt: 0,
+            jobNames: input.jobNames ?? names,
+          },
+        }
+      : {}),
+    status: 'dry-run',
+    success: false,
+    sha: expectedSha,
+    operation: input.newRunId
+      ? 'monitor'
+      : input.codeChanged
+        ? 'dispatch'
+        : 'rerun-affected-jobs',
+  };
 }

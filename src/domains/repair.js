@@ -36,6 +36,7 @@ async function verify(context, monitor = false) {
     ? await verifier.monitor(evidence.resume ?? evidence, polling)
     : await verifier.verify({
         ...evidence,
+        progress: Boolean(context.flags.progress || evidence.progress),
         ...polling,
         dryRun: Boolean(context.flags.dryRun || evidence.dryRun),
       });
@@ -49,7 +50,7 @@ export const repairDomain = {
   summary:
     'Verify caller repairs against the affected CI and return final evidence',
   usage: [
-    'gh-manager repair verify ./repair-evidence.json [--timeout seconds] [--interval seconds] [--dry-run] [--json]',
+    'gh-manager repair verify ./repair-evidence.json [--timeout seconds] [--interval seconds] [--dry-run] [--progress] [--json]',
     'gh-manager repair monitor ./result.json [--timeout seconds] [--interval seconds] [--json]',
     'Evidence supplies repo, workflow, runId, jobIds and verified changes; workflow code changes also require revision { ref, sha }.',
     'Only the caller-selected workflow/jobs are restarted. A no-op never starts CI.',

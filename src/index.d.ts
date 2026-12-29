@@ -729,6 +729,8 @@ export declare function createRepoManager(
 ): RepoManager;
 
 export interface WorkflowRun {
+  event?: string;
+  run_started_at?: string;
   id: number;
   workflow_id: number;
   status: string;
@@ -752,6 +754,9 @@ export interface WorkflowStep {
   completed_at?: string;
 }
 export interface WorkflowJob {
+  check_run_url?: string;
+  runner_id?: number | null;
+  runner_name?: string | null;
   id: number;
   name: string;
   status: string;
@@ -864,6 +869,15 @@ export interface RunFailureReport {
   }[];
 }
 export interface RunManager {
+  progress(
+    repo: Repository | string,
+    id: number,
+    options: {
+      jobNames: string[];
+      beforeAttempt?: number;
+      afterAttempt?: number;
+    }
+  ): Promise<import('./repair/types.js').JobProgress[]>;
   failuresForRepository(
     target: Repository | string,
     options?: { branch?: string; grep?: string[] }
