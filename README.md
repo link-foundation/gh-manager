@@ -634,7 +634,9 @@ gh-manager variable get NUGET_USER --repo owner/project --effective
 gh-manager variable list --repo owner/project --env production
 gh-manager variable ensure CUSTOM_NAME --value arbitrary-value --org owner --repos project,other
 gh-manager variable delete CUSTOM_NAME --repo owner/project --dry-run
-gh-manager repair verify ./repair-evidence.json --timeout 600 --json
+gh-manager repair verify ./repair-evidence.json --timeout 600 --interval 2 --progress --json
+gh-manager repair monitor ./result.json --json
+gh-manager runs progress owner/project 123 --job 'prepare / publish' --json
 ```
 
 `createVariableManager({ rest, scope })` provides `list`, `get`, `effective`,
@@ -649,6 +651,11 @@ CI, and waits within a finite timeout for a fresh attempt with final SHA,
 conclusion and job evidence. Workflow code changes require an updated revision;
 missing job permissions are code prerequisites. Registry policy and OIDC
 publication verification stay with the caller.
+
+Repair timeouts retain queue and runner evidence with a read-only monitoring
+reference. The [recovery guide](docs/actions-variables-and-repair.md#observing-active-runs)
+covers polling, optional step comparisons, reusable workflows, targeted annotations
+and opt-in REST read retries.
 
 Actions job-list outages use bounded retries and validated check-run discovery.
 Selected job IDs are refreshed between attempts; incomplete evidence reports

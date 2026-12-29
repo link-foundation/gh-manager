@@ -8,29 +8,14 @@
  * endpoint does exist, because an API write is the more precise instrument.
  */
 
+import { GitHubApiError, readPolicy, responseDetails } from './read-policy.js';
 import { URL } from 'node:url';
 import { unavailableLogs } from './logs.js';
 
 const API_BASE_URL = 'https://api.github.com';
 const PER_PAGE = 100;
 
-/**
- * Error raised for a non-successful GitHub API response.
- */
-export class GitHubApiError extends Error {
-  /**
-   * @param {string} message - Failure description
-   * @param {Object} details - Response details
-   * @param {number} details.status - HTTP status code
-   * @param {string} details.path - Requested API path
-   */
-  constructor(message, { status, path }) {
-    super(message);
-    this.name = 'GitHubApiError';
-    this.status = status;
-    this.path = path;
-  }
-}
+export { GitHubApiError };
 
 /**
  * Build the REST path prefix for a package owner.
@@ -59,15 +44,31 @@ export function repoPath(repo) {
  * @param {Object} response - fetch response
  * @returns {Promise<any>} Parsed body, or null when there is none
  */
-async function readBody(response) {
-  if (response.status === 204 || response.status === 205) {
+async function readBody(response, method, path) {
+  if ([204, 205].includes(response.status) || method === 'HEAD') {
     return null;
   }
-
   try {
+    if (method !== 'GET' && response.text) {
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    }
     return await response.json();
-  } catch {
-    return null;
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw error;
+    }
+    if (!response.ok || (method !== 'GET' && !response.text)) {
+      return null;
+    }
+    if (error.name !== 'SyntaxError') {
+      throw error;
+    }
+    throw new GitHubApiError('GitHub returned invalid JSON.', {
+      ...responseDetails(response),
+      path,
+      code: 'INVALID_JSON',
+    });
   }
 }
 
@@ -83,7 +84,9 @@ export function createRestClient({
   token = null,
   fetch: fetchImpl = globalThis.fetch,
   baseUrl = API_BASE_URL,
+  readRetries = 0,
 } = {}) {
+  const execute = readPolicy(readRetries);
   /**
    * Perform one API request and report its status without throwing.
    *
@@ -95,7 +98,8 @@ export function createRestClient({
    * @param {any} [options.body] - JSON body to send
    * @returns {Promise<{status: number, ok: boolean, body: any}>} Response
    */
-  async function send(apiPath, { method = 'GET', body = null, signal } = {}) {
+  function send(apiPath, options = {}) {
+    const { method = 'GET', body = null, signal, onResponse } = options;
     const headers = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
@@ -110,24 +114,22 @@ export function createRestClient({
       headers['content-type'] = 'application/json';
     }
 
-    const response = await fetchImpl(`${baseUrl}${apiPath}`, {
-      method,
-      headers,
-      signal,
-      ...(body === null ? {} : { body: JSON.stringify(body) }),
-    });
+    return execute(apiPath, options, async () => {
+      const response = await fetchImpl(`${baseUrl}${apiPath}`, {
+        method,
+        headers,
+        signal,
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
 
-    return {
-      status: response.status,
-      ok: Boolean(response.ok),
-      ...(response.ok
-        ? {}
-        : {
-            retryAfter: response.headers?.get?.('retry-after'),
-            remaining: response.headers?.get?.('x-ratelimit-remaining'),
-          }),
-      body: await readBody(response),
-    };
+      const details = responseDetails(response);
+      onResponse?.(details);
+      return {
+        ...details,
+        ok: Boolean(response.ok),
+        body: await readBody(response, method.toUpperCase(), apiPath),
+      };
+    });
   }
 
   /**
@@ -146,7 +148,7 @@ export function createRestClient({
 
     if (!response.ok) {
       throw new GitHubApiError(`GitHub API ${response.status} for ${apiPath}`, {
-        status: response.status,
+        ...response,
         path: apiPath,
       });
     }
@@ -159,59 +161,55 @@ export function createRestClient({
     hasToken: Boolean(token),
     request,
     send,
-    async text(apiPath) {
-      const headers = {
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'gh-manager',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      };
-      let response = await fetchImpl(`${baseUrl}${apiPath}`, {
-        headers,
-        redirect: 'manual',
-      });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        const location = response.headers.get('location');
-        let url;
-        try {
-          url = new URL(location, baseUrl);
-        } catch {
-          // URL parse errors can carry signed URLs in their input field.
+    readRetries,
+    text(apiPath, { signal } = {}) {
+      return execute(apiPath, { signal }, async () => {
+        const headers = {
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+          'user-agent': 'gh-manager',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        };
+        let response = await fetchImpl(`${baseUrl}${apiPath}`, {
+          headers,
+          redirect: 'manual',
+          signal,
+        });
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+          const location = response.headers.get('location');
+          let url;
+          try {
+            url = new URL(location, baseUrl);
+          } catch {
+            // URL parse errors can carry signed URLs in their input field.
+          }
+          if (
+            !location ||
+            !url ||
+            url.protocol !== 'https:' ||
+            url.username ||
+            url.password
+          ) {
+            throw new GitHubApiError(
+              'GitHub returned an invalid log download redirect.',
+              { status: response.status, path: apiPath }
+            );
+          }
+          // Signed download URLs authorize themselves; never forward the API token.
+          response = await fetchImpl(url.href, { redirect: 'error', signal });
         }
-        if (
-          !location ||
-          !url ||
-          url.protocol !== 'https:' ||
-          url.username ||
-          url.password
-        ) {
-          throw new GitHubApiError(
-            'GitHub returned an invalid log download redirect.',
-            { status: response.status, path: apiPath }
-          );
+        const unavailable = unavailableLogs(response.status, apiPath);
+        if (unavailable) {
+          return unavailable;
         }
-        // Signed download URLs authorize themselves; never forward the API token.
-        try {
-          response = await fetchImpl(url.href, { redirect: 'error' });
-        } catch {
-          // Network errors can contain the signed URL; scans expose the message.
-          throw new GitHubApiError('GitHub log download failed.', {
-            status: 0,
+        if (!response.ok) {
+          throw new GitHubApiError(`GitHub log download ${response.status}`, {
+            ...responseDetails(response),
             path: apiPath,
           });
         }
-      }
-      const unavailable = unavailableLogs(response.status, apiPath);
-      if (unavailable) {
-        return unavailable;
-      }
-      if (!response.ok) {
-        throw new GitHubApiError(`GitHub log download ${response.status}`, {
-          status: response.status,
-          path: apiPath,
-        });
-      }
-      return response.text();
+        return response.text();
+      });
     },
 
     /**

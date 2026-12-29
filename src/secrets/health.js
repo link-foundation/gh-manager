@@ -14,7 +14,7 @@ import {
   unavailableLogs,
   validateRetentionDays,
 } from '../github/logs.js';
-import { pollUntil } from '../verification.js';
+import { pollActions } from '../github/polling.js';
 import { secretName } from './api.js';
 import { workflowFiles, workflowSource } from './workflows.js';
 import { resolvedWorkflowUsage } from './reusable.js';
@@ -421,8 +421,8 @@ class SecretHealthService {
       await this.rest.request(`${base}/runs/${previous.id}/rerun`, {
         method: 'POST',
       });
-      return async () => {
-        const current = await this.runs.get(item.repo, previous.id);
+      return async (headers) => {
+        const current = await this.runs.get(item.repo, previous.id, headers);
         return (current.run_attempt ?? 1) > (previous.run_attempt ?? 1)
           ? current
           : null;
@@ -436,14 +436,15 @@ class SecretHealthService {
       `${base}/workflows/${encodeURIComponent(item.file)}/dispatches`,
       { method: 'POST', body: { ref, inputs: options.inputs ?? {} } }
     );
-    return async () => {
+    return async (headers) => {
       if (dispatched?.workflow_run_id) {
-        return this.runs.get(item.repo, dispatched.workflow_run_id);
+        return this.runs.get(item.repo, dispatched.workflow_run_id, headers);
       }
       const recent = await this.runs.list(item.repo, {
         workflow: item.file,
         branch: ref,
         event: 'workflow_dispatch',
+        onResponse: headers,
       });
       return recent.find((run) => run.id > (previous?.id ?? 0)) ?? null;
     };
@@ -486,7 +487,7 @@ class SecretHealthService {
         },
       ];
     }
-    const outcome = await pollUntil({
+    const outcome = await pollActions({
       timeout: options.timeout,
       interval: options.interval,
       now: this.now,

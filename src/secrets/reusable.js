@@ -8,8 +8,36 @@ import {
   workflowUsage,
 } from './workflows.js';
 
-function calledTarget(uses, repo, ref, recorded, pinned) {
-  const local = uses.match(/^\.\/\.github\/workflows\/([^/]+\.ya?ml)$/);
+export class AmbiguousWorkflowError extends Error {}
+
+function recordedSha(candidates, requested, uses) {
+  const refs = [requested, `refs/heads/${requested}`, `refs/tags/${requested}`];
+  const matches = candidates.filter(
+    (entry) => entry.path === uses || refs.includes(entry.ref)
+  );
+  const pinned = /^[a-f0-9]{40}$/i.test(requested);
+  const commits = new Set(matches.map((entry) => entry.sha));
+  if (pinned) {
+    commits.add(requested);
+  }
+  if (commits.size > 1 || (!commits.size && candidates.length > 1)) {
+    throw new AmbiguousWorkflowError('Conflicting called workflow revisions.');
+  }
+  if (commits.size) {
+    return [...commits][0];
+  }
+  // Some responses only record a path and SHA, without a symbolic ref.
+  const [only] = candidates;
+  if (
+    !only?.ref &&
+    (!only?.path.includes('@') || only.path.endsWith(`@${only.sha}`))
+  ) {
+    return only?.sha;
+  }
+}
+
+export function calledTarget(uses, repo, ref, recorded, pinned) {
+  const local = uses.match(/^[.$]\/\.github\/workflows\/([^/]+\.ya?ml)$/);
   if (local) {
     if (pinned && !ref) {
       throw new Error('Run did not record the caller commit.');
@@ -27,10 +55,7 @@ function calledTarget(uses, repo, ref, recorded, pinned) {
   const candidates = recorded.filter(
     (entry) => entry.path?.split('@')[0] === path
   );
-  const exact = candidates.find(
-    (entry) => entry.path === uses || entry.ref === requested
-  );
-  const sha = (exact ?? (candidates.length === 1 ? candidates[0] : null))?.sha;
+  const sha = recordedSha(candidates, requested, uses);
   if (pinned && !sha && !/^[a-f0-9]{40}$/i.test(requested)) {
     throw new Error('Run did not record the called workflow commit.');
   }

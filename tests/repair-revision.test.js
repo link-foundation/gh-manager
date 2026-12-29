@@ -29,6 +29,7 @@ function fixture({
   mismatch = false,
   content = source,
   runsAfterDispatch = true,
+  readFailure = false,
 } = {}) {
   let dispatched = false;
   const fresh = {
@@ -53,7 +54,13 @@ function fixture({
         dispatched = true;
         return oldResponse ? { status: 204 } : { body: { workflow_run_id: 9 } };
       },
-      '/repos/acme/one/actions/runs/9': { body: fresh },
+      '/repos/acme/one/actions/runs/9': () => {
+        if (readFailure) {
+          readFailure = false;
+          return { status: 503 };
+        }
+        return { body: fresh };
+      },
       '/repos/acme/one/actions/runs/9/attempts/1/jobs': {
         body: {
           jobs: [
@@ -69,7 +76,7 @@ function fixture({
     },
   });
   api.run.head_sha = oldSha;
-  return api;
+  return { ...api, fresh };
 }
 describe('workflow revision repair verification', () => {
   for (const oldResponse of [false, true]) {
@@ -102,6 +109,18 @@ describe('workflow revision repair verification', () => {
     expect(result.status).toBe('success');
     expect(api.calls.every((call) => call.method === 'GET')).toBe(true);
   });
+  it('rejects a mismatched active new run before reading its jobs', async () => {
+    const api = fixture({ mismatch: true });
+    api.fresh.status = 'queued';
+    await assert.rejects(
+      createRepairVerifier({ rest: api.rest }).verify({
+        ...input,
+        newRunId: 9,
+      }),
+      /does not match/
+    );
+    assert.ok(!api.calls.some((call) => call.path.includes('/runs/9/')));
+  });
   it('reports missing job permissions as a code prerequisite without changing repository defaults', async () => {
     const api = fixture({
       content: source.replace('      id-token: write', '      contents: read'),
@@ -133,4 +152,17 @@ describe('workflow revision repair verification', () => {
       (await createRepairVerifier({ rest: missing.rest }).verify(input)).status
     ).toBe('timeout');
   });
+});
+
+it('retains an acknowledged dispatch ID on read failure and resumes without replay', async () => {
+  const api = fixture({ readFailure: true });
+  const verifier = createRepairVerifier({ rest: api.rest });
+  const result = await verifier.verify(input);
+  expect(result.status).toBe('infrastructure-unavailable');
+  expect(result.resume.runId).toBe(9);
+  expect(result.resume.sha).toBe(newSha);
+  expect((await verifier.monitor(result.resume, { timeout: 0 })).status).toBe(
+    'success'
+  );
+  expect(api.calls.filter((call) => call.method === 'POST').length).toBe(1);
 });

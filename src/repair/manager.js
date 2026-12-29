@@ -1,52 +1,38 @@
+import { isDeepStrictEqual } from 'node:util';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { createRunManager } from '../github/runs.js';
+import { compareJobs } from '../github/progress.js';
+import { pollActions } from '../github/polling.js';
+import { evidence, waitForRun } from './monitor.js';
 import { delay } from '../verification.js';
 import { JobsUnavailableError, validJob } from '../github/jobs.js';
 import {
   repairInput,
-  matchesWorkflow,
+  monitorInput,
+  matchesTarget,
   validateRun,
   codePrerequisites,
 } from './evidence.js';
 
-function evidence(run, jobs = []) {
-  return {
-    runId: run?.id ?? null,
-    runAttempt: run?.run_attempt ?? null,
-    sha: run?.head_sha ?? null,
-    conclusion: run?.conclusion ?? null,
-    runUrl: run?.html_url ?? null,
-    jobs: jobs.map(
-      ({
-        id,
-        name,
-        status,
-        conclusion,
-        html_url,
-        steps,
-        run_attempt,
-        head_sha,
-        discovery,
-      }) => ({
-        id,
-        name,
-        status,
-        conclusion,
-        url: html_url,
-        steps,
-        runAttempt: run_attempt ?? null,
-        sha: head_sha ?? null,
-        discovery,
-      })
-    ),
-  };
-}
-
 /** Verify the caller-selected workflow and retain final CI evidence. */
 class RepairVerifier {
+  pending = new Set();
+
+  shared(options, execute) {
+    for (const entry of this.pending) {
+      if (isDeepStrictEqual(entry.options, options)) {
+        return entry.promise;
+      }
+    }
+    const entry = { options };
+    entry.promise = execute().finally(() => this.pending.delete(entry));
+    this.pending.add(entry);
+    return entry.promise;
+  }
+
   constructor({ rest, log, now = Date.now, sleep = delay }) {
     Object.assign(this, {
       rest,
@@ -56,82 +42,61 @@ class RepairVerifier {
       runs: createRunManager({ rest, log, sleep }),
     });
   }
-  async waitFor(read, accept, deadline, interval) {
-    let result = await read();
-    while (!accept(result)) {
-      if (this.now() >= deadline) {
-        return { result, accepted: false };
-      }
-      await this.sleep(Math.min(interval, Math.max(0, deadline - this.now())));
-      result = await read();
-    }
-    return { result, accepted: true };
-  }
-  async finish({
-    repo,
-    input,
-    runId,
-    previousAttempt,
-    expectedSha,
-    names,
-    deadline,
-  }) {
-    const waited = await this.waitFor(
-      async () => {
-        const run = await this.runs.get(repo, runId);
-        if (run.run_attempt <= previousAttempt || run.status !== 'completed') {
-          return { run, jobs: [], stable: false };
-        }
-        const jobs = await this.runs.jobs(repo, runId, {
-          attempt: run.run_attempt,
-        });
-        const after = await this.runs.get(repo, runId);
-        const stable = [
-          'id',
-          'head_sha',
-          'run_attempt',
-          'status',
-          'conclusion',
-          'path',
-        ].every((key) => after[key] === run[key]);
-        return { run: after, jobs: stable ? jobs : [], stable };
-      },
-      ({ run, stable }) =>
-        stable &&
-        run.run_attempt > previousAttempt &&
-        run.status === 'completed',
-      deadline,
-      input.interval
+  monitor(reference, options = {}) {
+    return this.shared({ reference, options }, () =>
+      this.monitorAvailable(reference, options)
     );
-    const { run, jobs } = waited.result;
-    const final = evidence(run, jobs);
-    if (!waited.accepted) {
-      return { status: 'timeout', success: false, ...final };
-    }
-    if (run.head_sha !== expectedSha || !matchesWorkflow(run, input.workflow)) {
+  }
+
+  async monitorAvailable(reference, options) {
+    const input = monitorInput(reference, options);
+    const repo = repositoryTarget(input.repo);
+    const result = await this.finish({
+      repo,
+      input,
+      runId: input.runId,
+      names: input.jobNames,
+      expectedSha: input.sha,
+      previousAttempt: input.previousAttempt,
+      deadline: this.now() + input.timeout,
+    });
+    return { repository: repoSlug(repo), workflow: input.workflow, ...result };
+  }
+
+  async finish(options) {
+    const { input, expectedSha, names, baseline } = options;
+    const {
+      run,
+      jobs,
+      timeout,
+      details: final,
+    } = await waitForRun(this, { ...options, final: true });
+    const details = timeout ?? final;
+    if (
+      run &&
+      !matchesTarget(run, input.workflow, expectedSha) &&
+      (input.newRunId || !timeout)
+    ) {
+      if (input.newRunId) {
+        throw new CliError(
+          'Caller-started run does not match the updated revision/workflow.',
+          EXIT_CODES.VERIFICATION_FAILED
+        );
+      }
       return {
+        ...details,
         status: 'verification-failed',
         success: false,
         reason: 'run-revision-or-workflow-mismatch',
-        ...final,
       };
     }
-    const successful =
-      run.conclusion === 'success' &&
-      jobs.every(
-        (job) =>
-          (job.run_attempt === undefined ||
-            job.run_attempt === run.run_attempt) &&
-          (job.head_sha === undefined || job.head_sha === run.head_sha)
-      ) &&
-      names.every((name) =>
-        jobs.some(
-          (job) =>
-            job.name === name &&
-            job.status === 'completed' &&
-            job.conclusion === 'success'
-        )
-      );
+    if (input.progress && baseline) {
+      await addProgress(this.rest, options, details, run, jobs);
+    }
+    if (timeout) {
+      return timeout;
+    }
+    const successful = verifiedJobs(run, jobs, names);
     return {
       status: successful ? 'success' : 'failure',
       success: successful,
@@ -160,7 +125,11 @@ class RepairVerifier {
     }
     return run.head_sha;
   }
-  async verify(options) {
+  verify(options) {
+    return this.shared({ verify: options }, () => this.verifySelected(options));
+  }
+
+  async verifySelected(options) {
     try {
       return await this.verifyAvailable(options);
     } catch (error) {
@@ -171,6 +140,7 @@ class RepairVerifier {
     }
   }
   async selectedJobs(repo, run, jobs, ids) {
+    const originals = [];
     const selected = [];
     for (const id of ids) {
       let original = jobs.find((job) => job.id === id);
@@ -209,9 +179,13 @@ class RepairVerifier {
           run
         );
       }
+      originals.push(original);
       selected.push(matching[0]);
     }
-    return [...new Map(selected.map((job) => [job.id, job])).values()];
+    return {
+      originals,
+      current: [...new Map(selected.map((job) => [job.id, job])).values()],
+    };
   }
   async verifyAvailable(options) {
     const input = repairInput(options);
@@ -226,26 +200,37 @@ class RepairVerifier {
       };
     }
     const deadline = this.now() + input.timeout;
-    const waiting = await this.waitFor(
-      () => this.runs.get(repo, input.runId),
-      (run) => run.status === 'completed',
+    const { run, timeout } = await waitForRun(this, {
+      repo,
+      input,
+      runId: input.runId,
       deadline,
-      input.interval
-    );
-    const run = waiting.result;
-    if (!waiting.accepted) {
-      return {
-        ...location,
-        status: 'timeout',
-        success: false,
-        reason: 'active-attempt',
-        ...evidence(run),
-      };
+    });
+    if (timeout) {
+      return { ...location, ...timeout };
     }
     const jobs = await this.runs.jobs(repo, input.runId);
-    const selected = (
-      await this.selectedJobs(repo, run, jobs, input.jobIds)
-    ).filter((job) => job.conclusion !== 'success');
+    const { originals, current } = await this.selectedJobs(
+      repo,
+      run,
+      jobs,
+      input.jobIds
+    );
+    const selected = current.filter((job) => job.conclusion !== 'success');
+    const baseline = {
+      run,
+      jobs: originals,
+      names: current.map((job) => job.name),
+    };
+    if (input.progress && (input.dryRun || !selected.length)) {
+      location.progress = await compareJobs({
+        rest: this.rest,
+        repo,
+        before: baseline,
+        after: { run, jobs },
+        names: baseline.names,
+      });
+    }
     if (!selected.length) {
       return {
         ...location,
@@ -282,19 +267,16 @@ class RepairVerifier {
       return blocked;
     }
     if (input.dryRun) {
-      return {
-        ...location,
-        status: 'dry-run',
-        success: false,
-        sha: expectedSha,
-        operation: input.newRunId
-          ? 'monitor'
-          : input.codeChanged
-            ? 'dispatch'
-            : 'rerun-affected-jobs',
-      };
+      return dryRun({ location, run, selected, input, names, expectedSha });
     }
-    const context = { repo, input, run, jobs, names, expectedSha, deadline };
+    const context = {
+      repo,
+      input,
+      baseline: { ...baseline, names },
+      names,
+      expectedSha,
+      deadline,
+    };
     this.log?.debug(
       `repair: verified changes; checking ${input.workflow} at ${expectedSha}`
     );
@@ -305,29 +287,20 @@ class RepairVerifier {
         : await this.rerun(context);
     return { ...location, ...result };
   }
-  async monitorNew({ repo, input, expectedSha, names, deadline }) {
-    const started = await this.runs.get(repo, input.newRunId);
-    if (
-      started.head_sha !== expectedSha ||
-      !matchesWorkflow(started, input.workflow)
-    ) {
-      throw new CliError(
-        'Caller-started run does not match the updated revision/workflow.',
-        EXIT_CODES.VERIFICATION_FAILED
-      );
-    }
+  monitorNew({ repo, input, expectedSha, names, deadline, baseline }) {
     return this.finish({
       repo,
       input,
       runId: input.newRunId,
       previousAttempt: 0,
+      baseline,
       expectedSha,
       names: input.jobNames ?? names,
       deadline,
     });
   }
 
-  async dispatch({ repo, input, expectedSha, names, deadline }) {
+  async dispatch({ repo, input, expectedSha, names, deadline, baseline }) {
     const base = `${repoPath(repo)}/actions/workflows/${encodeURIComponent(input.workflow)}`;
     const previous = new Set(
       (
@@ -345,26 +318,28 @@ class RepairVerifier {
         return_run_details: true,
       },
     });
-    const located = await this.waitFor(
-      async () => {
-        if (dispatched?.workflow_run_id) {
-          return this.runs.get(repo, dispatched.workflow_run_id);
-        }
-        const candidates = (
-          await this.runs.list(repo, {
-            workflow: input.workflow,
-            event: 'workflow_dispatch',
-          })
-        ).filter(
-          (entry) => !previous.has(entry.id) && entry.head_sha === expectedSha
-        );
-        // Ambiguous concurrent dispatches cannot be attributed to this repair.
-        return candidates.length === 1 ? candidates[0] : null;
-      },
-      (candidate) => Boolean(candidate),
-      deadline,
-      input.interval
-    );
+    const located = dispatched?.workflow_run_id
+      ? { accepted: true, value: { id: dispatched.workflow_run_id } }
+      : await pollActions({
+          ...this,
+          deadline,
+          interval: input.interval,
+          read: async (onResponse) => {
+            const candidates = (
+              await this.runs.list(repo, {
+                workflow: input.workflow,
+                event: 'workflow_dispatch',
+                onResponse,
+              })
+            ).filter(
+              (entry) =>
+                !previous.has(entry.id) && entry.head_sha === expectedSha
+            );
+            // Ambiguous concurrent dispatches cannot be attributed to this repair.
+            return candidates.length === 1 ? candidates[0] : null;
+          },
+          accept: Boolean,
+        });
     if (!located.accepted) {
       return {
         status: 'timeout',
@@ -376,37 +351,31 @@ class RepairVerifier {
     return this.finish({
       repo,
       input,
-      runId: located.result.id,
+      runId: located.value.id,
       previousAttempt: 0,
+      baseline,
       expectedSha,
       names: input.jobNames ?? names,
       deadline,
     });
   }
 
-  async rerun({ repo, input, names, expectedSha, deadline }) {
+  async rerun({ repo, input, names, expectedSha, deadline, baseline }) {
     // Job reruns include normal dependents; never widen to every failed job.
     const attempts = [];
     for (const name of names) {
-      const waiting = await this.waitFor(
-        () => this.runs.get(repo, input.runId),
-        (run) => run.status === 'completed',
+      const { run: current, timeout } = await waitForRun(this, {
+        repo,
+        input,
+        runId: input.runId,
+        expectedSha,
+        names,
         deadline,
-        input.interval
-      );
-      const current = waiting.result;
-      if (!waiting.accepted) {
-        return {
-          status: 'timeout',
-          success: false,
-          attempts,
-          ...evidence(current),
-        };
+      });
+      if (timeout) {
+        return { ...timeout, attempts };
       }
-      if (
-        current.head_sha !== expectedSha ||
-        !matchesWorkflow(current, input.workflow)
-      ) {
+      if (!matchesTarget(current, input.workflow, expectedSha)) {
         throw new JobsUnavailableError(
           repo,
           input.runId,
@@ -451,6 +420,7 @@ class RepairVerifier {
         repo,
         input,
         runId: input.runId,
+        baseline: { ...baseline, names: [name] },
         previousAttempt: current.run_attempt,
         expectedSha,
         names: [name],
@@ -459,21 +429,19 @@ class RepairVerifier {
       attempts.push(result);
       if (
         !['success', 'failure'].includes(result.status) ||
-        !result.jobs.some(
-          (item) => item.name === name && item.conclusion === 'success'
-        )
+        !successfulSelection(result.jobs, name)
       ) {
-        return { ...result, attempts };
+        return combineAttempts(result, attempts);
       }
     }
-    return {
-      ...(attempts.at(-1) ?? {
+    return combineAttempts(
+      attempts.at(-1) ?? {
         status: 'skipped',
         success: false,
         reason: 'jobs-no-longer-failed',
-      }),
-      attempts,
-    };
+      },
+      attempts
+    );
   }
 }
 
@@ -511,4 +479,80 @@ function verifyRerun({ before, current, expectedSha, job, repo, input }) {
       before
     );
   }
+}
+
+function combineAttempts(result, attempts) {
+  const progress = attempts.flatMap((attempt) => attempt.progress ?? []);
+  return { ...result, attempts, ...(progress.length ? { progress } : {}) };
+}
+
+function dryRun({ location, run, selected, input, names, expectedSha }) {
+  return {
+    ...location,
+    ...evidence(run, selected),
+    ...(input.newRunId
+      ? {
+          resume: {
+            repo: location.repository,
+            workflow: input.workflow,
+            runId: input.newRunId,
+            sha: expectedSha,
+            previousAttempt: 0,
+            jobNames: input.jobNames ?? names,
+          },
+        }
+      : {}),
+    status: 'dry-run',
+    success: false,
+    sha: expectedSha,
+    operation: input.newRunId
+      ? 'monitor'
+      : input.codeChanged
+        ? 'dispatch'
+        : 'rerun-affected-jobs',
+  };
+}
+
+async function addProgress(rest, options, details, run, jobs) {
+  if (
+    details.reason === 'rate-limited' ||
+    details.status === 'infrastructure-unavailable'
+  ) {
+    return;
+  }
+  const { baseline, repo, names, previousAttempt } = options;
+  details.progress = await compareJobs({
+    rest,
+    repo,
+    before: baseline,
+    after:
+      run && run.run_attempt > previousAttempt
+        ? { run, jobs, attempt: run.run_attempt }
+        : null,
+    names: baseline.names,
+    afterNames: names,
+  });
+}
+
+function verifiedJobs(run, jobs, names) {
+  return (
+    jobs.length > 0 &&
+    run.conclusion === 'success' &&
+    jobs.every(
+      (job) =>
+        (job.run_attempt === undefined ||
+          job.run_attempt === run.run_attempt) &&
+        (job.head_sha === undefined || job.head_sha === run.head_sha)
+    ) &&
+    names.every((name) => successfulSelection(jobs, name))
+  );
+}
+
+function successfulSelection(jobs, name) {
+  const matching = jobs.filter((job) => job.name === name);
+  return (
+    matching.length === 1 &&
+    matching[0].status === 'completed' &&
+    matching[0].conclusion === 'success'
+  );
 }

@@ -340,6 +340,10 @@ export declare class GitHubApiError extends Error {
   constructor(message: string, details: { status: number; path: string });
   status: number;
   path: string;
+  code?: string;
+  retryAfter?: string | null;
+  remaining?: string | null;
+  reset?: string | null;
 }
 
 /** Logs may be expired (410) or absent/deleted (404). No signed URLs are returned. */
@@ -350,17 +354,33 @@ export interface UnavailableLogs {
 }
 
 /** The subset of the GitHub API gh-manager reads. */
+export interface RestResponseDetails {
+  status: number;
+  retryAfter?: string | null;
+  remaining?: string | null;
+  reset?: string | null;
+}
+export interface RestRequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  onResponse?: (details: RestResponseDetails) => void;
+}
 export interface RestClient {
+  readonly readRetries?: number;
   hasToken: boolean;
   request: (
     path: string,
-    options?: { allowNotFound?: boolean; method?: string; body?: unknown }
+    options?: RestRequestOptions & { allowNotFound?: boolean }
   ) => Promise<unknown>;
   send: (
     path: string,
-    options?: { method?: string; body?: unknown; signal?: AbortSignal }
-  ) => Promise<{ status: number; ok: boolean; body: unknown }>;
-  text: (path: string) => Promise<string | UnavailableLogs>;
+    options?: RestRequestOptions
+  ) => Promise<RestResponseDetails & { ok: boolean; body: unknown }>;
+  text: (
+    path: string,
+    options?: { signal?: AbortSignal }
+  ) => Promise<string | UnavailableLogs>;
   listPackages: (options: {
     owner: PackageOwner;
     packageType: string;
@@ -377,6 +397,8 @@ export declare const createRestClient: (options?: {
   token?: string | null;
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Extra transient GET/HEAD attempts, 0 (default) to 3. */
+  readRetries?: number;
 }) => RestClient;
 
 export interface GitHubActor {
@@ -707,6 +729,8 @@ export declare function createRepoManager(
 ): RepoManager;
 
 export interface WorkflowRun {
+  event?: string;
+  run_started_at?: string;
   id: number;
   workflow_id: number;
   status: string;
@@ -730,6 +754,9 @@ export interface WorkflowStep {
   completed_at?: string;
 }
 export interface WorkflowJob {
+  check_run_url?: string;
+  runner_id?: number | null;
+  runner_name?: string | null;
   id: number;
   name: string;
   status: string;
@@ -842,6 +869,15 @@ export interface RunFailureReport {
   }[];
 }
 export interface RunManager {
+  progress(
+    repo: Repository | string,
+    id: number,
+    options: {
+      jobNames: string[];
+      beforeAttempt?: number;
+      afterAttempt?: number;
+    }
+  ): Promise<JobProgress[]>;
   failuresForRepository(
     target: Repository | string,
     options?: { branch?: string; grep?: string[] }
@@ -1452,81 +1488,11 @@ export declare function createVariableManager(
 ): VariableManager;
 export { createVariableManager as variables };
 
-/** The caller supplies honest verification evidence; dry runs cannot authorize CI. */
-export interface RepairChange {
-  kind: 'setting' | 'workflow';
-  changed: boolean;
-  verified: boolean;
-  dryRun?: boolean;
-}
-export interface RepairVerificationInput {
-  repo: Repository | string;
-  workflow: string;
-  runId: number;
-  jobIds: number[];
-  changes: RepairChange[];
-  /** Required when workflow code changed. The ref must resolve to this new full SHA. */
-  revision?: { ref: string; sha: string };
-  /** Monitor a run the caller started after verification, e.g. by merging workflow code. */
-  newRunId?: number;
-  /** New-revision job names if the workflow renamed affected jobs. */
-  jobNames?: string[];
-  requiredPermissions?: {
-    job: string;
-    permission: string;
-    level: 'read' | 'write' | 'none';
-  }[];
-  inputs?: Record<string, string>;
-  /** Finite wall-clock budget for polling, milliseconds; default 600000. */
-  timeout?: number;
-  interval?: number;
-  dryRun?: boolean;
-}
-export interface RepairJobEvidence {
-  id: number;
-  name: string;
-  status: string;
-  conclusion: string | null;
-  url?: string;
-  steps?: WorkflowStep[];
-  runAttempt?: number | null;
-  sha?: string | null;
-  discovery?: JobDiscovery;
-}
-export interface RepairVerificationResult {
-  repository: string;
-  workflow: string;
-  status:
-    | 'success'
-    | 'failure'
-    | 'timeout'
-    | 'verification-failed'
-    | 'infrastructure-unavailable'
-    | 'prerequisite'
-    | 'skipped'
-    | 'dry-run';
-  success: boolean;
-  reason?: string;
-  nextAction?: string;
-  runId?: number | null;
-  runAttempt?: number | null;
-  sha?: string | null;
-  conclusion?: string | null;
-  runUrl?: string | null;
-  jobs?: RepairJobEvidence[];
-  prerequisites?: {
-    file: string;
-    job: string;
-    permission: string;
-    required: string;
-    reason: string;
-  }[];
-  attempts?: Omit<RepairVerificationResult, 'repository' | 'workflow'>[];
-}
+import type { JobProgress, RepairVerifier } from './repair/types.d.ts';
+export type * from './repair/types.d.ts';
+
 export declare function createRepairVerifier(
   options: GitHubServiceOptions & {
     sleep?: (ms: number) => Promise<void> | void;
   }
-): {
-  verify(input: RepairVerificationInput): Promise<RepairVerificationResult>;
-};
+): RepairVerifier;

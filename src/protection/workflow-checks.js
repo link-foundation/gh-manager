@@ -84,7 +84,7 @@ function collect(parsed, byPath, context, producers, depth = 0) {
   for (const [jobId, job] of Object.entries(parsed.workflow.jobs ?? {})) {
     const { name, base, matcher } = jobProducers(parsed, jobId, job, context);
     const uses = typeof job?.uses === 'string' ? job.uses : '';
-    const callee = uses.startsWith('./')
+    const callee = /^[.$]\//.test(uses)
       ? byPath.get(uses.slice(2).split('@')[0])
       : null;
     if (callee?.workflow && depth < 3) {

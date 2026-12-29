@@ -9,6 +9,8 @@ import {
 } from './discovery.js';
 import { createRepoManager } from './repos.js';
 import { expiredRun, unavailableLogs, validateRetentionDays } from './logs.js';
+import { runProgress } from './progress.js';
+import { observe } from './polling.js';
 import { failureReport } from './failure-report.js';
 import { discoverJobs, retryJobRead, JobsUnavailableError } from './jobs.js';
 
@@ -29,24 +31,18 @@ function runTarget(run, repo) {
 /** Stable Actions discovery service. Log results contain matched, redacted lines. */
 export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
   const manager = {
-    list(target, { workflow, branch, status, event, limit } = {}) {
-      const base = `${repoPath(repositoryTarget(target))}/actions`;
-      const path = workflow
-        ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
-        : `${base}/runs`;
-      const query = runFilters({ branch, status, event });
-      log?.debug(`runs API: GET ${path}`);
-      return pages(rest, path, 'workflow_runs', { query, limit });
-    },
-    get(target, id) {
-      return rest.request(
-        `${repoPath(repositoryTarget(target))}/actions/runs/${id}`
+    list: (target, options) => listRuns(rest, log, target, options),
+    get(target, id, onResponse) {
+      return observe(
+        rest,
+        `${repoPath(repositoryTarget(target))}/actions/runs/${id}`,
+        onResponse
       );
     },
-    jobs(target, id, { attempt } = {}) {
+    jobs(target, id, { attempt, onResponse } = {}) {
       validateJobIds(id, attempt);
       return discoverJobs({
-        rest,
+        rest: readerFor(rest, onResponse),
         repo: repositoryTarget(target),
         id,
         attempt,
@@ -60,8 +56,12 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
           rest.request(
             `${repoPath(repositoryTarget(target))}/actions/jobs/${id}`
           ),
-        { sleep, log }
+        { sleep, log, rest }
       );
+    },
+    progress(target, id, options) {
+      validateJobIds(id);
+      return runProgress(manager, rest, repositoryTarget(target), id, options);
     },
     jobLog(target, id) {
       const path = `${repoPath(repositoryTarget(target))}/actions/jobs/${id}/logs`;
@@ -327,4 +327,31 @@ function runFilters(filters) {
   return Object.fromEntries(
     Object.entries(filters).filter(([, value]) => value !== undefined)
   );
+}
+
+function listRuns(
+  rest,
+  log,
+  target,
+  { workflow, branch, status, event, limit, onResponse } = {}
+) {
+  const base = `${repoPath(repositoryTarget(target))}/actions`;
+  const path = workflow
+    ? `${base}/workflows/${encodeURIComponent(workflow.replace(/^\.github\/workflows\//, ''))}/runs`
+    : `${base}/runs`;
+  const query = runFilters({ branch, status, event });
+  log?.debug(`runs API: GET ${path}`);
+  return pages(readerFor(rest, onResponse), path, 'workflow_runs', {
+    query,
+    limit,
+  });
+}
+
+function readerFor(rest, onResponse) {
+  return onResponse
+    ? {
+        readRetries: rest.readRetries,
+        request: (path) => observe(rest, path, onResponse),
+      }
+    : rest;
 }

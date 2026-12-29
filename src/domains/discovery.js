@@ -54,6 +54,23 @@ const repoVerbs = {
 };
 
 const runVerbs = {
+  async progress(context) {
+    count(context, 2);
+    const [repo, id] = context.targets;
+    const { jobs, beforeAttempt, afterAttempt } = context.flags;
+    output(
+      context,
+      await createRunManager({ rest: context.rest, log: context.log }).progress(
+        repo,
+        Number(id),
+        {
+          jobNames: jobs,
+          beforeAttempt,
+          afterAttempt,
+        }
+      )
+    );
+  },
   async list(context) {
     count(context, 1);
     output(
@@ -123,6 +140,7 @@ export const runsDomain = {
   summary: 'Discover Actions runs and matching log evidence',
   usage: [
     'gh-manager runs list owner/repo [--workflow <file>] [--branch main] [--status failure]',
+    'gh-manager runs progress owner/repo <run-id> --job <name>... [--before-attempt n] [--after-attempt n]',
     'gh-manager runs logs <run-url> | <run-id> --repo owner/repo [--grep <regex>]...',
     'gh-manager runs failures --org <org> --grep <regex>... [--retention-days 90]',
   ],
