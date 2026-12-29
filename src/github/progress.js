@@ -1,5 +1,5 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
-import { calledTarget } from '../secrets/reusable.js';
+import { AmbiguousWorkflowError, calledTarget } from '../secrets/reusable.js';
 import { workflowDocument, workflowSource } from '../secrets/workflows.js';
 import { redactLine } from './discovery.js';
 import { repoSlug } from './repo.js';
@@ -45,6 +45,7 @@ async function identity({ rest, repo, cache }, run, name) {
   }
   let target = { repo, file, ref: run.head_sha };
   const chain = [];
+  const references = run.referenced_workflows ?? [];
   for (const part of parts.slice(0, -1)) {
     const key = `${repoSlug(target.repo)}/${target.file}@${target.ref}`;
     const doc = await cached(cache, key, async () =>
@@ -59,23 +60,16 @@ async function identity({ rest, repo, cache }, run, name) {
       return matches.length ? ambiguous : unavailable;
     }
     const [id, job] = matches[0];
-    const next = await optional(() =>
-      calledTarget(
-        job.uses,
-        target.repo,
-        target.ref,
-        run.referenced_workflows ?? [],
-        true
-      )
-    );
-    if (!next) {
-      return unavailable;
+    let next;
+    try {
+      next = calledTarget(job.uses, target.repo, target.ref, references, true);
+    } catch (error) {
+      return error instanceof AmbiguousWorkflowError ? ambiguous : unavailable;
     }
     const path = `${repoSlug(next.repo)}/.github/workflows/${next.file}`;
-    const recorded =
-      run.referenced_workflows?.filter(
-        (entry) => entry.path.split('@')[0] === path
-      ) ?? [];
+    const recorded = references.filter(
+      (entry) => entry.path.split('@')[0] === path
+    );
     if (recorded.length && !recorded.some((entry) => entry.sha === next.ref)) {
       return ambiguous;
     }
@@ -178,7 +172,8 @@ async function snapshot(context, source, name) {
   if (mismatch(job, source, attempt)) {
     return unavailable;
   }
-  const run = await attemptRun(context, source.run, attempt);
+  const original = await attemptRun(context, source.run, attempt);
+  const run = { ...original, referenced_workflows: references(original) };
   const { status, steps } = stepEvidence(job.steps);
   return {
     status,
@@ -202,6 +197,17 @@ async function snapshot(context, source, name) {
     workflow: await identity(context, run, name),
     annotations: await annotations(context, job),
   };
+}
+
+function references(run) {
+  const entries = run.referenced_workflows;
+  return Array.isArray(entries) &&
+    entries.every(
+      (entry) =>
+        typeof entry?.path === 'string' && typeof entry.sha === 'string'
+    )
+    ? entries
+    : undefined;
 }
 
 function mismatch(job, source, attempt) {
@@ -288,22 +294,19 @@ export async function runProgress(
 ) {
   validateNames(jobNames);
   const run = await manager.get(repo, id);
-  const after = afterAttempt ?? run.run_attempt;
-  const before = beforeAttempt ?? after - 1;
   if (
-    run.id !== id ||
-    !Number.isSafeInteger(after) ||
-    after < 1 ||
-    after > run.run_attempt ||
-    !Number.isSafeInteger(before) ||
-    before < (beforeAttempt === undefined ? 0 : 1) ||
-    before >= after
+    !Number.isSafeInteger(run?.run_attempt) ||
+    run.run_attempt < 1 ||
+    run.id !== id
   ) {
-    throw new CliError(
-      'Supply ordered attempts belonging to this run.',
-      EXIT_CODES.USAGE
-    );
+    return jobNames.map((name) => ({
+      name,
+      ...unavailable,
+      before: unavailable,
+      after: unavailable,
+    }));
   }
+  const { before, after } = attemptRange(run, beforeAttempt, afterAttempt);
   const read = async (attempt) => ({
     run,
     attempt,
@@ -326,4 +329,23 @@ function validateNames(jobNames) {
   ) {
     throw new CliError('Select at least one job name.', EXIT_CODES.USAGE);
   }
+}
+
+function attemptRange(run, beforeAttempt, afterAttempt) {
+  const after = afterAttempt ?? run.run_attempt;
+  const before = beforeAttempt ?? after - 1;
+  if (
+    !Number.isSafeInteger(after) ||
+    after < 1 ||
+    after > run.run_attempt ||
+    !Number.isSafeInteger(before) ||
+    before < (beforeAttempt === undefined ? 0 : 1) ||
+    before >= after
+  ) {
+    throw new CliError(
+      'Supply ordered attempts belonging to this run.',
+      EXIT_CODES.USAGE
+    );
+  }
+  return { before, after };
 }

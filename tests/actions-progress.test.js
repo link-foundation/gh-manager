@@ -60,7 +60,8 @@ function fixture(initial = 2) {
         title: 'Bearer private',
         path: 'file',
         start_line: 8,
-        message: 'token=private https://example.test/?signature=private',
+        message:
+          'token=private {"password":"first private"} https://example.test/?signature=private',
         raw_details: 'private',
       },
       { annotation_level: 'notice', message: 'private' },
@@ -213,6 +214,52 @@ describe('selected job progress', () => {
     assert.equal(missing.status, 'unavailable');
     assert.equal(missing.after.jobId, 20);
     assert.equal(missing.recoveredSteps, undefined);
+  });
+
+  it('pins nested remote calls and refuses conflicting recorded revisions', async () => {
+    const api = fixture();
+    const remote = 'vendor/build/.github/workflows/tool.yml';
+    const sha = 'b'.repeat(40);
+    const nested = 'prepare-release / tool / authenticate';
+    api.prior.name = nested;
+    api.latest.name = nested;
+    api.run.referenced_workflows.push({
+      path: `${remote}@${sha}`,
+      ref: 'refs/heads/main',
+      sha,
+    });
+    const request = api.rest.request;
+    api.rest.request = (path, options) => {
+      if (path.includes('/contents/.github/workflows/shared.yml')) {
+        assert.ok(path.endsWith(`?ref=${recoverySha}`));
+        const yaml = `on: workflow_call\njobs:\n  tool:\n    uses: ${remote}@main\n`;
+        return {
+          encoding: 'base64',
+          content: Buffer.from(yaml).toString('base64'),
+        };
+      }
+      return request(path, options);
+    };
+    const read = async () =>
+      (await api.runs.progress('acme/one', 1, { jobNames: [nested] }))[0].after
+        .workflow;
+    assert.deepEqual((await read()).chain.at(-1), {
+      callerJob: 'tool',
+      path: remote,
+      sha,
+    });
+    api.run.referenced_workflows.push({
+      path: `${remote}@main`,
+      sha: recoverySha,
+    });
+    assert.equal((await read()).status, 'ambiguous');
+  });
+
+  it('marks missing attempt metadata unavailable without assuming an attempt', async () => {
+    const api = fixture(null);
+    const [result] = await api.runs.progress('acme/one', 1, selection);
+    assert.equal(result.status, 'unavailable');
+    assert.equal(api.calls.length, 1);
   });
 
   it('follows the same local reference when identifying check producers', () => {

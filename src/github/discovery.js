@@ -88,7 +88,7 @@ export function redactLine(line) {
   return line
     .replace(/\b(Bearer|Basic)\s+\S+/gi, '$1 [REDACTED]')
     .replace(
-      /\b((?:[\w-]*(?:token|password|secret|api[_-]?key)[\w-]*)\s*[:=]\s*)["']?[^\s"']+["']?/gi,
+      /\b((?:[\w-]*(?:token|password|secret|api[_-]?key)[\w-]*)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi,
       '$1[REDACTED]'
     )
     .replace(
