@@ -112,6 +112,29 @@ describe('unavailable Actions log evidence', () => {
 });
 
 describe('recent default-branch workflow evidence', () => {
+  it('uses the inventory ID for generated workflows outside Doctor', async () => {
+    const path = 'dynamic/pages/pages-build-deployment';
+    const api = actionsApi({
+      conclusion: 'failure',
+      routes: {
+        '/repos/acme/one/actions/workflows': {
+          body: { workflows: [{ id: 42, path }] },
+        },
+        '/repos/acme/one/actions/workflows/42/runs': () => ({
+          body: { workflow_runs: [api.run] },
+        }),
+      },
+    });
+    const [failure] = await createRunManager({
+      rest: api.rest,
+    }).failuresForRepository('acme/one', { branch: 'main' });
+    expect(failure.status).toBe('failure');
+    expect(failure.workflow).toBe(path);
+    expect(
+      api.calls.filter((c) => c.path.endsWith('/runs')).map((c) => c.path)
+    ).toEqual(['/repos/acme/one/actions/workflows/42/runs']);
+  });
+
   it('uses the latest run per workflow and never revives older failures', async () => {
     const api = scanApi({
       '/repos/acme/one/actions/workflows': {

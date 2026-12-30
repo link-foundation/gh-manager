@@ -68,7 +68,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
       log?.debug(`runs API: GET ${path}`);
       return rest.text(path);
     },
-    async logs(run, { repo, grep = [], failedOnly = false } = {}) {
+    async logs(run, { repo, grep = [], failedOnly = false, onJobs } = {}) {
       expressions(grep);
       const target = runTarget(run, repo);
       const runUrl = `https://github.com/${repoSlug(target.repo)}/actions/runs/${target.id}`;
@@ -78,7 +78,7 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
         runId: target.id,
         runUrl,
       };
-      let jobs;
+      let jobs = null;
       try {
         jobs = await manager.jobs(target.repo, target.id);
       } catch (error) {
@@ -90,6 +90,8 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
           throw error;
         }
         return [{ ...location, ...unavailable, url: runUrl }];
+      } finally {
+        onJobs?.(jobs);
       }
       for (const job of jobs) {
         if (failedOnly && job.conclusion !== 'failure') {
@@ -122,23 +124,22 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
       }
       return lines;
     },
-    async failuresForRepository(target, { branch, grep = [], onRun } = {}) {
-      const repo = repositoryTarget(target);
-      const defaultBranch =
-        branch ?? (await rest.request(repoPath(repo))).default_branch;
-      if (!defaultBranch) {
-        throw new CliError('GitHub did not return a default branch.');
-      }
-      const workflows = await pages(
-        rest,
-        `${repoPath(repo)}/actions/workflows`,
-        'workflows'
-      );
+    async failuresForRepository(target, options = {}) {
+      const { grep = [], onRun } = options;
+      const {
+        target: repo,
+        branch,
+        workflows,
+      } = await repositoryWorkflows(rest, target, {
+        branch: options.branch,
+        includeWorkflow: options.includeWorkflow,
+        log,
+      });
       const findings = [];
       for (const workflow of workflows) {
         try {
           const finding = await workflowFailure(manager, repo, workflow, {
-            branch: defaultBranch,
+            branch,
             grep,
             retentionDays: Infinity,
             now,
@@ -176,17 +177,55 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
   return manager;
 }
 
+async function repositoryWorkflows(
+  rest,
+  spec,
+  { branch, includeWorkflow, log }
+) {
+  const target = repositoryTarget(spec);
+  branch ??= (await rest.request(repoPath(target))).default_branch;
+  if (!branch) {
+    throw new CliError('GitHub did not return a default branch.');
+  }
+  const workflows = await pages(
+    rest,
+    `${repoPath(target)}/actions/workflows`,
+    'workflows'
+  );
+  const unique = new Map();
+  for (const workflow of workflows) {
+    if (includeWorkflow && !includeWorkflow(workflow.path)) {
+      log?.debug(`runs: skipping workflow ${workflow.path}`);
+      continue;
+    }
+    unique.set(workflow.id ?? workflow.path, workflow);
+  }
+  return { target, branch, workflows: unique.values() };
+}
+
+// GitHub-generated workflows have display paths but no workflow filename.
+function workflowSelector({ path, id }) {
+  if (path && !path.startsWith('dynamic/')) {
+    return path;
+  }
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new CliError('GitHub did not return a workflow ID.');
+  }
+  return String(id);
+}
+
 async function workflowFailure(manager, target, workflow, options) {
   const { branch, grep, retentionDays, now, failedOnly } = options;
   const [latest] = await manager.list(target, {
-    workflow: workflow.path ?? String(workflow.id),
+    workflow: workflowSelector(workflow),
     branch,
     limit: 1,
   });
-  if (latest) {
-    options.onRun?.(latest, workflow.path);
+  if (!latest) {
+    return null;
   }
-  if (latest?.conclusion !== 'failure') {
+  if (latest.conclusion !== 'failure') {
+    options.onRun?.(latest, workflow.path);
     return null;
   }
   const location = {
@@ -209,6 +248,7 @@ async function workflowFailure(manager, target, workflow, options) {
     repo: target,
     grep,
     failedOnly,
+    onJobs: (jobs) => options.onRun?.(latest, workflow.path, jobs),
   });
   const missing = results.filter((entry) => entry.status);
   const matches = results.filter((entry) => !entry.status);
@@ -229,22 +269,6 @@ async function workflowFailure(manager, target, workflow, options) {
       : {}),
     matches,
   };
-}
-
-async function repositoryWorkflows(rest, repo) {
-  const target = repositoryTarget(repo.full_name);
-  const branch =
-    repo.default_branch ??
-    (await rest.request(repoPath(target))).default_branch;
-  if (!branch) {
-    throw new CliError('GitHub did not return a default branch.');
-  }
-  const workflows = await pages(
-    rest,
-    `${repoPath(target)}/actions/workflows`,
-    'workflows'
-  );
-  return { target, branch, workflows };
 }
 
 async function scanFailures(
@@ -273,7 +297,8 @@ async function scanFailures(
     try {
       const { target, branch, workflows } = await repositoryWorkflows(
         rest,
-        repo
+        repo.full_name,
+        { branch: repo.default_branch }
       );
       for (const workflow of workflows) {
         try {
