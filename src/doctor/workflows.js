@@ -1,6 +1,10 @@
 import { LineCounter, parseDocument } from 'yaml';
 import { CliError } from '../exit-codes.js';
 
+export function isWorkflowFile(path) {
+  return /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(path);
+}
+
 /** Rules operate on parsed YAML steps, so comments cannot trigger changes. */
 export function workflowRequirements({ path, content }) {
   if (/^\.github\/dependabot\.ya?ml$/i.test(path)) {

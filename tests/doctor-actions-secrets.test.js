@@ -66,6 +66,7 @@ function job(id, guard, audit) {
 }
 
 function fixture({
+  workflows,
   own = [],
   environment = [],
   mergeSha = sha,
@@ -81,6 +82,7 @@ function fixture({
 } = {}) {
   const main = job(2, guard, audit);
   const api = doctorApi({
+    workflows,
     files: { [path]: '# tip changed' },
     log,
     conclusion: main.conclusion,
@@ -162,6 +164,91 @@ async function scan(options) {
   expect(JSON.stringify(report).includes('withheld-value')).toBe(false);
   return report.repositories[0];
 }
+describe('Doctor workflow inventory', () => {
+  it('checks only repository workflows in a mixed Actions inventory', async () => {
+    const api = fixture({
+      workflows: [
+        { id: 8, path: 'dynamic/dependabot/dependabot-updates' },
+        { id: 7, path },
+        { id: 9, path: 'dynamic/dependabot/update-graph' },
+        { id: 10, path: 'dynamic/pages/pages-build-deployment' },
+      ],
+    });
+    const cli = await runCommand(
+      ['doctor', 'acme/one', '--actions-secrets', '--json'],
+      { github: api }
+    );
+    const report = JSON.parse(cli.output);
+    const [entry] = report.repositories;
+    expect(report.remaining).toBe(1);
+    expect(entry.errors).toEqual([]);
+    expect(entry.findings[0].context).toBe(name);
+    expect(entry.findings[0].current).toBe('missing');
+    expect(entry.actionsSecrets[0].pullRequest.coverage).toBe('inventory-only');
+    expect(
+      api.calls
+        .filter((c) => c.path.startsWith('actions/workflows'))
+        .map((c) => c.path)
+    ).toEqual([
+      'actions/workflows',
+      'actions/workflows/ci.yml/runs',
+      'actions/workflows/ci.yml/runs',
+    ]);
+    expect(
+      api.calls.filter((c) => c.path === 'actions/runs/1/jobs').length
+    ).toBe(1);
+    expect(api.writes()).toEqual([]);
+  });
+
+  it('keeps real workflow access errors separate from configuration findings', async () => {
+    const api = fixture({
+      workflows: [
+        { id: 8, path: '.github/workflows/private.yaml' },
+        { id: 7, path },
+        { id: 7, path },
+      ],
+    });
+    const read = api.rest.request;
+    api.rest.request = async (url, options) => {
+      if (url.includes('/private.yaml/runs')) {
+        throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      }
+      return read(url, options);
+    };
+    const report = await createDoctor({ rest: api.rest }).scan(
+      { repo: 'acme/one' },
+      { actionsSecrets: true }
+    );
+    const [entry] = report.repositories;
+    expect(entry.errors[0].workflow).toBe('.github/workflows/private.yaml');
+    expect(entry.errors[0].error).toBe('HTTP 404');
+    expect(entry.findings.length).toBe(1);
+    expect(report.unresolvedFindings).toBe(1);
+    expect(report.scanErrors).toBe(1);
+    expect(report.exitCode).toBe(1);
+  });
+
+  it('reports a denied job inventory once without retrying it for secret evidence', async () => {
+    const api = fixture();
+    const read = api.rest.request;
+    let attempts = 0;
+    api.rest.request = async (url, options) => {
+      if (url.includes('/runs/1/jobs')) {
+        attempts++;
+        throw Object.assign(new Error('HTTP 403'), { status: 403 });
+      }
+      return read(url, options);
+    };
+    const cli = await runCommand(['doctor', 'acme/one', '--actions-secrets'], {
+      github: api,
+    });
+    expect(attempts).toBe(1);
+    expect(cli.code).toBe(1);
+    expect(cli.errors).toContain('HTTP 403');
+    expect(cli.output).toContain('0 unresolved finding(s), 1 scan error(s)');
+  });
+});
+
 describe('Doctor Actions secret correlation', () => {
   it('links the actual guard failure, inventory-only PR and unchecked version tip without a write', async () => {
     const entry = await scan();

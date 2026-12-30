@@ -884,7 +884,14 @@ export interface RunManager {
     options?: {
       branch?: string;
       grep?: string[];
-      onRun?: (run: WorkflowRun, workflow?: string) => void;
+      /** Filter inventory paths before requesting runs. */
+      includeWorkflow?: (path?: string) => boolean;
+      /** Jobs are omitted when not requested and null when unavailable. */
+      onRun?: (
+        run: WorkflowRun,
+        workflow?: string,
+        jobs?: WorkflowJob[] | null
+      ) => void;
     }
   ): Promise<Array<RunFailure | RunUnknown>>;
   list(
@@ -910,6 +917,7 @@ export interface RunManager {
       repo?: Repository | string;
       grep?: string[];
       failedOnly?: boolean;
+      onJobs?: (jobs: WorkflowJob[] | null) => void;
     }
   ): Promise<Array<RunLogMatch | RunLogsUnavailable | JobsUnavailable>>;
   /** Detailed results retained for existing library consumers. */

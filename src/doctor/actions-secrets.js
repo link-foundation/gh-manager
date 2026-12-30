@@ -2,6 +2,7 @@ import { pages } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { workflowSource } from '../secrets/workflows.js';
 import { observeGuard, workflowGuards } from './secret-guards.js';
+import { isWorkflowFile } from './workflows.js';
 
 // Only keep names, and never interpret a hidden or partial inventory as empty.
 async function inventory(rest, path) {
@@ -112,7 +113,13 @@ async function branchTip({ rest, repo, base, metadata }) {
   return tip;
 }
 
-async function observations({ repo, runs, rest, base }, path, run, matches) {
+async function observations(
+  { repo, runs, rest, base },
+  path,
+  run,
+  matches,
+  jobs
+) {
   const source = await workflowSource(
     rest,
     repo,
@@ -123,7 +130,7 @@ async function observations({ repo, runs, rest, base }, path, run, matches) {
   if (!definitions.length) {
     return [];
   }
-  const jobs = await runs.jobs(repo, run.id);
+  jobs ??= await runs.jobs(repo, run.id);
   return definitions.flatMap((definition) => {
     const observed = observeGuard(definition, { jobs, run, base, matches });
     return observed ? [{ definition, observed }] : [];
@@ -192,10 +199,10 @@ function finding({ name, workflow, line, current, defaultRun: run }) {
   };
 }
 
-async function correlateRun(ctx, path, run) {
+async function correlateRun(ctx, { path, run, jobs }) {
   const { entry, failures, log } = ctx;
   const matches = failures.find((f) => f.runId === run.id)?.matches;
-  const checks = await observations(ctx, path, run, matches);
+  const checks = await observations(ctx, path, run, matches, jobs);
   if (!checks.length) {
     return;
   }
@@ -234,17 +241,18 @@ export async function correlateSecrets(ctx) {
   entry.actionsSecrets = [];
   ctx.cache = new Map();
   ctx.base = `https://github.com/${entry.repository}`;
-  for (const { run, path } of latest) {
+  for (const item of latest) {
+    const { run, path } = item;
     if (
       !run.head_sha ||
       run.head_branch !== metadata.default_branch ||
       run.event === 'pull_request' ||
-      !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)
+      !isWorkflowFile(path)
     ) {
       continue;
     }
     try {
-      await correlateRun(ctx, path, run);
+      await correlateRun(ctx, item);
     } catch {
       entry.errors.push({
         source: 'actions-secrets',
