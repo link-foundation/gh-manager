@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.1
+
+### Patch Changes
+
+- 0905925: Skip GitHub-generated workflows in Doctor to avoid spurious Dependabot and Pages 404s. Reuse failed-run job evidence and report unresolved findings and scan errors separately.
+
 ## 3.2.0
 
 ### Minor Changes
