@@ -151,13 +151,15 @@ export function createDoctor({
           await repairRepository(entry, { rerun, gateway, pages, runs, rest });
         }
       }
-      report.remaining = report.repositories.reduce(
-        (sum, entry) =>
-          sum +
-          entry.findings.filter((f) => !f.resolved).length +
-          entry.errors.length,
+      report.unresolvedFindings = report.repositories.reduce(
+        (sum, entry) => sum + entry.findings.filter((f) => !f.resolved).length,
         0
       );
+      report.scanErrors = report.repositories.reduce(
+        (sum, entry) => sum + entry.errors.length,
+        0
+      );
+      report.remaining = report.unresolvedFindings + report.scanErrors;
       report.exitCode = report.remaining
         ? EXIT_CODES.FAILURE
         : EXIT_CODES.SUCCESS;

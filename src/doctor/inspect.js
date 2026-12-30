@@ -3,7 +3,7 @@ import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { findSecurityFeature } from '../security/features.js';
-import { workflowRequirements } from './workflows.js';
+import { isWorkflowFile, workflowRequirements } from './workflows.js';
 import { correlateSecrets } from './actions-secrets.js';
 import { logRequirements } from './logs.js';
 
@@ -96,7 +96,13 @@ export async function inspectRepository(
   try {
     const failures = await runs.failuresForRepository(repo, {
       branch: metadata.default_branch,
-      onRun: (run, path) => latest.push({ run, path }),
+      includeWorkflow: isWorkflowFile,
+      onRun: (run, path, jobs) => {
+        // A failed job lookup is already recorded as incomplete log evidence.
+        if (actionsSecrets && jobs !== null) {
+          latest.push({ run, path, jobs });
+        }
+      },
     });
     for (const failure of failures) {
       if (failure.status === 'unknown') {

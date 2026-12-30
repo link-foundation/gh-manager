@@ -119,6 +119,9 @@ export interface DoctorReport {
   repositories: DoctorRepository[];
   dryRun: boolean;
   fix: boolean;
+  unresolvedFindings: number;
+  scanErrors: number;
+  /** Total unresolved findings plus scan errors. */
   remaining: number;
   exitCode: number;
 }

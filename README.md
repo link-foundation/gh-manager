@@ -413,8 +413,10 @@ gh-manager doctor owner/repo --fix --yes --no-rerun
 gh-manager doctor owner/repo --fix --dry-run --json
 ```
 
-Doctor reads workflows and the latest default-branch run of each workflow. It
-reports Pages, dependency graph, Dependabot alert, and advanced/default CodeQL
+Doctor reads repository workflow YAML and the latest default-branch run of each
+workflow file. It skips GitHub-generated workflows such as Dependabot updates
+and Pages builds before requesting runs. Doctor reports Pages, dependency
+graph, Dependabot alert, and advanced/default CodeQL
 conflicts with file/line or failed-run URL/log-line evidence, current and required
 states, and whether it can fix them. It scans every accessible repository in a
 user or organization, including forks and archives, and continues after an
@@ -430,6 +432,10 @@ not rerun unrelated failures. Unresolved findings, unavailable evidence, policy
 restrictions, and repository errors produce a nonzero exit. An advanced scanning
 workflow with an entitlement/permissions problem needs manual action, since
 enabling default setup would block that workflow's uploads.
+
+JSON reports count unresolved configuration findings (`unresolvedFindings`)
+and errors such as inaccessible workflows or logs (`scanErrors`) separately.
+`remaining` is their sum. See each repository's `findings` and `errors` for details.
 
 `--from <reviewed ruleset>` adds the [required-check drift audit](#reviewed-scoped-rulesets-and-required-check-drift)
 for the selected branch (`--branch`, `--ruleset`) to each scanned repository.

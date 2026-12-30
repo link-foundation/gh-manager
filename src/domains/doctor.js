@@ -115,7 +115,7 @@ function printReport(context, result) {
     }
   }
   context.log.info(
-    `${result.remaining} unresolved finding(s) or scan error(s).${result.dryRun ? ' Dry run: nothing was changed.' : ''}`
+    `${result.unresolvedFindings} unresolved finding(s), ${result.scanErrors} scan error(s).${result.dryRun ? ' Dry run: nothing was changed.' : ''}`
   );
 }
 
