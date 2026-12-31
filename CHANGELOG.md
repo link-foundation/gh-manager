@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.0
+
+### Minor Changes
+
+- 7039c8f: Add focused and advanced security checks, authorized PRM sessions and job-level CodeQL diagnostics. Preserve paused updates and ambiguous dependency graph evidence.
+
 ## 3.2.1
 
 ### Patch Changes
