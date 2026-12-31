@@ -525,9 +525,10 @@ Inspect `diagnostics[].codeql` for the workflow, latest default-branch evidence,
 historical configurations, analysis errors and sibling job failures.
 
 Use `--prm-profile` only with a trusted, dedicated running PRM profile. Supply
-its Chromium user data directory containing the loopback endpoint record.
-The selected GitHub API user must match the page. A matching settings tab
-can be borrowed while the screen is locked. Other tabs stay in place.
+its Chromium user data directory. The CLI checks saved browser IDs against
+the running browser and can discover a fixed port from the matching profile
+process. It retries attachment once and opens its own background settings
+tab, even when a matching tab exists. The GitHub API user must match the page.
 If prompted, finish authentication in PRM and rerun the command. The CLI
 does not copy cookies, start PRM or fall back to a different account.
 See the [security evidence and regression matrix](docs/issue-90.md).

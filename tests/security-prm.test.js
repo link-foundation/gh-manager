@@ -18,13 +18,17 @@ function registry(github, existing) {
     waitForLoadState: () => Promise.resolve(),
     close: () => events.push('close owned'),
   };
-  const tabs = existing ? [page] : [];
+  const tabs = existing
+    ? [{ ...page, close: () => events.push('closed user tab') }]
+    : [];
   const context = {
     pages: () => tabs,
     on: () => {},
     off: () => {},
-    newCDPSession: () => ({
-      send: () => ({ targetInfo: { targetId: 'owned' } }),
+    newCDPSession: (tab) => ({
+      send: () => ({
+        targetInfo: { targetId: tab === page ? 'owned' : 'user' },
+      }),
       detach: () => {},
     }),
   };
@@ -41,14 +45,16 @@ function registry(github, existing) {
     }),
   };
   return {
+    browser,
     events,
     session,
-    attach: (options) =>
+    attach: (options, overrides) =>
       attachPrm({
         ...options,
-        resolveEndpoint: () => '',
+        resolveEndpoint: () => 'ws://127.0.0.1:9000/devtools/browser/test',
         connect: () => browser,
         makeCommander: () => ({ ...session.commander, destroy: () => {} }),
+        ...overrides,
       }),
   };
 }
@@ -95,20 +101,52 @@ describe('authorized PRM browser', () => {
       const shared = registry(github, existing);
       expect((await invoke(github, shared)).code).toBe(0);
       expect(github.state.features[grouped]).toBe('enabled');
-      expect(shared.events).toEqual(
-        existing
-          ? ['detach']
-          : [
-              {
-                method: 'Target.createTarget',
-                options: { url, background: true },
-              },
-              'close owned',
-              'detach',
-            ]
-      );
+      expect(shared.events).toEqual([
+        { method: 'Target.createTarget', options: { url, background: true } },
+        'close owned',
+        'detach',
+      ]);
     });
   }
+  it('resolves again after a stale connection and masks repeated errors', async () => {
+    const shared = registry(securityGitHub(), true);
+    const attempts = [];
+    const result = await invoke(securityGitHub(), {
+      attach: (options) =>
+        shared.attach(options, {
+          resolveEndpoint: () =>
+            `ws://127.0.0.1:9000/devtools/browser/id-${attempts.length}`,
+          connect: (ws) => {
+            attempts.push(ws.split('/').pop());
+            throw new Error(ws);
+          },
+        }),
+    });
+    expect(result.errors).toContain('unavailable');
+    expect(result.errors.includes('127.0.0.1')).toBe(false);
+    expect(attempts).toEqual(['id-0', 'id-1']);
+  });
+  it('attaches to the refreshed browser on retry', async () => {
+    const github = securityGitHub();
+    const shared = registry(github, true);
+    let calls = 0;
+    const result = await invoke(github, {
+      attach: (options) =>
+        shared.attach(options, {
+          resolveEndpoint: () =>
+            `ws://127.0.0.1:9000/devtools/browser/${++calls}`,
+          connect: (ws) => {
+            if (ws.endsWith('/1')) {
+              throw new Error(ws);
+            }
+            return shared.browser;
+          },
+        }),
+    });
+    expect(result.code).toBe(0);
+    expect(calls).toBe(2);
+    expect(github.state.features[grouped]).toBe('enabled');
+  });
   it('rejects an identity mismatch, prompt or redirect and retries after authentication', async () => {
     const github = securityGitHub();
     for (const login of ['someone', null]) {
@@ -120,7 +158,7 @@ describe('authorized PRM browser', () => {
       });
       expect((await invoke(github, shared)).code).toBe(3);
       expect(github.state.clicks.length).toBe(0);
-      expect(shared.events).toEqual(['detach']);
+      expect(shared.events.slice(-2)).toEqual(['close owned', 'detach']);
     }
     const redirected = registry(github, true);
     redirected.session.commander.getUrl = () =>

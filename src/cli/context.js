@@ -268,6 +268,7 @@ function securitySessions({ flags, apiIdentity, getSession, deps, log }) {
         key,
         (deps.attachPrm ?? attachPrm)({
           profile: flags.prmProfile,
+          debug: (message) => log.debug(message),
           actor,
           repo,
         })

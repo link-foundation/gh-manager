@@ -1,24 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { runningEndpoint } from './prm-endpoint.js';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
 import { repoSecuritySettingsUrl } from './selectors.js';
-
-// PRM records a browser-specific websocket. Never attach by port alone.
-async function endpoint(profile) {
-  const read = (name) =>
-    readFile(join(profile, name), 'utf8')
-      .then((s) => s.trim())
-      .catch(() => '');
-  const recorded = await read('.prm-cdp-endpoint');
-  const [port, target] = (await read('DevToolsActivePort')).split(/\r?\n/);
-  const url = recorded || `ws://127.0.0.1:${port}${target}`;
-  if (!/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+$/.test(url)) {
-    throw new CliError(
-      'PRM session unavailable. Start the dedicated PRM browser and retry.'
-    );
-  }
-  return url;
-}
 
 async function backgroundPage(browser, context, url) {
   const client = await browser.newBrowserCDPSession();
@@ -54,9 +36,10 @@ export async function attachPrm({
   profile,
   actor,
   repo,
-  connect,
+  connect = connectBrowser,
   makeCommander,
-  resolveEndpoint = endpoint,
+  resolveEndpoint = runningEndpoint,
+  debug,
 }) {
   if (actor?.role !== 'user' || !actor.login || actor.host !== 'github.com') {
     throw new CliError(
@@ -65,25 +48,38 @@ export async function attachPrm({
     );
   }
   const url = repoSecuritySettingsUrl(repo);
-  const ws = await resolveEndpoint(profile);
-  let browser;
-  try {
-    const chromium = connect ? null : (await import('playwright')).chromium;
-    browser = await (connect
-      ? connect(ws)
-      : chromium.connectOverCDP(ws, { timeout: 10000 }));
-  } catch {
-    throw new CliError(
-      'PRM session unavailable. Check the dedicated profile and retry.'
-    );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ws = await resolveEndpoint(profile);
+      if (ws) {
+        const browser = await connect(ws);
+        return await openSession(browser, url, actor.login, makeCommander);
+      }
+    } catch {
+      // Transport errors may include the private websocket URL.
+    }
+    if (!attempt) {
+      debug?.('PRM attachment unavailable. Checking the profile again.');
+    }
   }
-  let owned, commander;
+  throw new CliError(
+    'PRM session unavailable. Check the dedicated profile and retry.'
+  );
+}
+
+async function connectBrowser(ws) {
+  const { chromium } = await import('playwright');
+  return chromium.connectOverCDP(ws, { timeout: 10000 });
+}
+
+async function openSession(browser, url, expectedLogin, makeCommander) {
+  let page, commander;
   async function close() {
     try {
       await commander?.destroy();
     } finally {
       try {
-        await owned?.close();
+        await page?.close();
       } finally {
         await browser.close();
       } // Playwright disconnects a CDP attachment.
@@ -91,9 +87,7 @@ export async function attachPrm({
   }
   try {
     const context = browser.contexts()[0];
-    const existing = context.pages().find((tab) => tab.url() === url);
-    const page =
-      existing ?? (owned = await backgroundPage(browser, context, url));
+    page = await backgroundPage(browser, context, url);
     await page.waitForLoadState('domcontentloaded', { timeout: 10000 });
     const make =
       makeCommander ?? (await import('browser-commander')).makeBrowserCommander;
@@ -101,7 +95,7 @@ export async function attachPrm({
     return {
       commander,
       page,
-      expectedLogin: actor.login,
+      expectedLogin,
       shared: true,
       close,
       capture: () => Promise.resolve([]),
