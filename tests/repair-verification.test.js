@@ -149,7 +149,7 @@ describe('repair evidence boundaries', () => {
   it('does not report success when completed affected jobs are skipped or missing', async () => {
     for (const jobs of [
       [],
-      [{ name: 'Publish', status: 'completed', conclusion: 'skipped' }],
+      [{ id: 3, name: 'Publish', status: 'completed', conclusion: 'skipped' }],
     ]) {
       const api = fixture({ finalJobs: jobs });
       expect(
@@ -185,7 +185,12 @@ describe('repair evidence boundaries', () => {
         '/repos/acme/one/actions/runs/1/attempts/2/jobs': {
           body: {
             jobs: [
-              { name: 'Publish', status: 'completed', conclusion: 'success' },
+              {
+                id: 3,
+                name: 'Publish',
+                status: 'completed',
+                conclusion: 'success',
+              },
             ],
           },
         },

@@ -376,7 +376,13 @@ export interface RestResponseDetails {
   remaining?: string | null;
   reset?: string | null;
 }
+export interface ReadRetry {
+  retry: number;
+  wait: number;
+  reason: string;
+}
 export interface RestRequestOptions {
+  onRetry?: (details: ReadRetry) => void;
   method?: string;
   body?: unknown;
   signal?: AbortSignal;
@@ -885,6 +891,28 @@ export interface RunFailureReport {
     errors: number;
   }[];
 }
+export type JobDiscoveryProgress = {
+  source: 'jobs' | 'check_runs' | 'run' | 'job';
+  page?: number;
+  count?: number;
+} & (
+  | { type: 'request' }
+  | { type: 'page'; page: number; count: number; total?: number }
+  | ({ type: 'retry' } & ReadRetry)
+  | { type: 'fallback'; reason: string; count: number }
+);
+
+export interface JobDiscoveryOptions {
+  attempt?: number;
+  /** One budget in milliseconds across all pages, retries and recovery. */
+  timeoutMs?: number;
+  /** Absolute Unix time in milliseconds. The earlier limit wins. */
+  deadline?: number;
+  signal?: AbortSignal;
+  onProgress?: (event: JobDiscoveryProgress) => void;
+  onResponse?: (details: RestResponseDetails) => void;
+}
+
 export interface RunManager {
   progress(
     repo: Repository | string,
@@ -919,7 +947,7 @@ export interface RunManager {
   jobs(
     repo: Repository | string,
     id: number,
-    options?: { attempt?: number }
+    options?: JobDiscoveryOptions
   ): Promise<WorkflowJob[]>;
   job(repo: Repository | string, id: number): Promise<WorkflowJob>;
   /** Unfiltered GitHub-masked log text for callers implementing classification. */
