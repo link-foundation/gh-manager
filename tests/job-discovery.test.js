@@ -174,8 +174,8 @@ describe('one discovery budget', () => {
     const events = [];
     await assert.rejects(
       runs.jobs(repo, 1, {
-        deadline: 800,
-        timeoutMs: 1000,
+        deadline: 1550,
+        timeoutMs: 2000,
         onProgress: (event) => {
           events.push(event);
           if (event.source === 'job') {
@@ -228,5 +228,88 @@ describe('fallback pagination', () => {
       recoveryManager(api).jobs(repo, 1),
       unavailable('incomplete-job-evidence')
     );
+  });
+});
+
+describe('smaller job pages', () => {
+  for (const attempt of [undefined, 4]) {
+    it(`resumes the unread offset for ${attempt ?? 'latest'} without repeating jobs`, async () => {
+      const calls = [];
+      const events = [];
+      const rest = {
+        request(path) {
+          const [route, query] = path.split('?');
+          const params = new globalThis.URLSearchParams(query);
+          const page = Number(params.get('page'));
+          const size = Number(params.get('per_page'));
+          calls.push([size, page]);
+          assert.equal(
+            route,
+            `${recoveryBase}/actions/runs/1${attempt ? '/attempts/4' : ''}/jobs`
+          );
+          assert.equal(params.get('filter'), attempt ? null : 'latest');
+          if (size === 100 && page === 2) {
+            throw transient();
+          }
+          return {
+            total_count: 106,
+            jobs: jobs.slice((page - 1) * size, page * size),
+          };
+        },
+      };
+      const result = await recoveryManager({ rest }).jobs(repo, 1, {
+        attempt,
+        onProgress: (e) => events.push(e),
+      });
+      assert.deepEqual(result, jobs);
+      assert.deepEqual(calls, [
+        [100, 1],
+        [100, 2],
+        [100, 2],
+        [100, 2],
+        [25, 5],
+      ]);
+      assert.ok(
+        events.some(
+          (e) =>
+            e.type === 'fallback' &&
+            e.perPage === 25 &&
+            e.count === 100 &&
+            e.reason === 'http-502'
+        )
+      );
+    });
+  }
+  it('keeps small pages after a first-page failure and rejects conflicting attempt evidence', async () => {
+    for (const wrong of [false, true]) {
+      const sizes = [];
+      const rest = {
+        request(path) {
+          const params = new globalThis.URLSearchParams(path.split('?')[1]);
+          const page = Number(params.get('page'));
+          const size = Number(params.get('per_page'));
+          sizes.push(size);
+          if (size === 100) {
+            throw transient();
+          }
+          return {
+            total_count: 26,
+            jobs: jobs
+              .slice((page - 1) * size, Math.min(26, page * size))
+              .map((job) => ({
+                ...job,
+                run_attempt: wrong && page === 2 ? 3 : 4,
+              })),
+          };
+        },
+      };
+      const result = recoveryManager({ rest }).jobs(repo, 1, { attempt: 4 });
+      if (wrong) {
+        await assert.rejects(result, unavailable('incomplete-job-inventory'));
+      } else {
+        assert.equal((await result).length, 26);
+      }
+      assert.deepEqual(sizes, [100, 100, 100, 25, 25]);
+    }
   });
 });

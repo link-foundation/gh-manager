@@ -893,6 +893,7 @@ export interface RunFailureReport {
 }
 export type JobDiscoveryProgress = {
   source: 'jobs' | 'check_runs' | 'run' | 'job';
+  perPage?: number;
   page?: number;
   count?: number;
 } & (

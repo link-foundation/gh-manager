@@ -200,7 +200,7 @@ export function discoverJobs(options) {
     new JobsUnavailableError(repo, id, reason, { run_attempt: attempt });
   return boundedDiscovery(options, fail, async (signal, check) => {
     const reader = jobReader(options, signal, check);
-    const partial = { ids: new Set() };
+    const partial = { ids: new Set(), attempt, id };
     const path = `${repoPath(repo)}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ''}/jobs`;
     try {
       return await inventory(

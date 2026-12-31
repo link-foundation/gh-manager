@@ -243,7 +243,13 @@ The source identifies `jobs`, `check_runs`, `run` or an individual `job`.
 Pages are one-based, with a cumulative count per inventory and a total when
 available. Retries include the retry number, wait in milliseconds and a safe
 reason. Events omit URLs, headers, job names, response bodies and raw errors.
-Only the failed page is retried.
+Only the failed page is retried. If transient 5xx errors persist at 100 jobs
+per page, discovery switches once to 25 for the rest of the list, keeping
+the attempt endpoint or latest filter. For example, after 100 jobs, it
+resumes at page 5 of size 25. The fallback event reports the new `perPage`
+and page. Each size uses the same bounded retry policy and shares the
+original deadline. Conflicting run or requested attempt IDs and duplicate
+jobs are rejected.
 
 Treat `JobsUnavailableError` as unknown, including `job-discovery-timeout`,
 `job-discovery-cancelled` and `incomplete-job-inventory`. Counts in progress

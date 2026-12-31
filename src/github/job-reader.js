@@ -121,47 +121,72 @@ export async function inventory(
   state = { ids: new Set() }
 ) {
   const items = [];
-  const seen = state.ids;
-  for (let page = 1; ; page++) {
+  let perPage = 100;
+  for (;;) {
+    // Both sizes divide the completed offset, so no earlier page is replayed.
+    const page = items.length / perPage + 1;
     const params = new URLSearchParams({
       ...query,
-      per_page: '100',
+      per_page: String(perPage),
       page: String(page),
     });
-    const body = await reader.read(`${path}?${params}`, {
-      source,
-      page,
-      count: items.length,
-    });
+    const context = { source, page, perPage, count: items.length };
+    let body;
+    try {
+      body = await reader.read(`${path}?${params}`, context);
+    } catch (error) {
+      if (source !== 'jobs' || perPage !== 100 || !transient(error)) {
+        throw error;
+      }
+      perPage = 25;
+      reader.report({
+        type: 'fallback',
+        source,
+        reason: `http-${error.status}`,
+        perPage,
+        page: items.length / perPage + 1,
+        count: items.length,
+      });
+      continue;
+    }
     const batch = body?.[source];
-    const total = pageTotal(body, batch, source, page, state, fail);
+    const total = pageTotal(body, batch, context, state, fail);
     state.total = total;
     for (const item of batch) {
-      if (
-        !Number.isSafeInteger(item?.id) ||
-        item.id <= 0 ||
-        seen.has(item.id)
-      ) {
+      if (!validItem(item, state)) {
         throw fail();
       }
-      seen.add(item.id);
+      state.ids.add(item.id);
       items.push(item);
     }
-    if (items.length > total || (batch.length < 100 && items.length < total)) {
+    const short = batch.length < perPage;
+    if (items.length > total || (short && items.length < total)) {
       throw fail();
     }
-    reader.report({ type: 'page', source, page, count: items.length, total });
-    if (batch.length < 100 || items.length === total) {
+    reader.report({ type: 'page', ...context, count: items.length, total });
+    if (short || items.length === total) {
       return items;
     }
   }
 }
 
-function pageTotal(body, batch, source, page, state, fail) {
+function validItem(item, { ids, attempt, id }) {
+  return (
+    Number.isSafeInteger(item?.id) &&
+    item.id > 0 &&
+    !ids.has(item.id) &&
+    (!attempt ||
+      item.run_attempt === undefined ||
+      item.run_attempt === attempt) &&
+    (!id || item.run_id === undefined || item.run_id === id)
+  );
+}
+
+function pageTotal(body, batch, { source, page, perPage }, state, fail) {
   const total = body?.total_count;
   if (
     !Array.isArray(batch) ||
-    batch.length > 100 ||
+    batch.length > perPage ||
     (total !== undefined && (!Number.isSafeInteger(total) || total < 0)) ||
     (source === 'check_runs' && total === undefined) ||
     (page > 1 && state.total !== total)

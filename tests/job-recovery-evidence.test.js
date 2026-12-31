@@ -75,7 +75,7 @@ describe('fallback evidence completeness and races', () => {
       api.calls
         .filter((c) => c.path.endsWith('/runs/1/jobs'))
         .map((c) => c.query.get('page')),
-      ['1', '2', '2', '2']
+      ['1', '2', '2', '2', '5', '5', '5']
     );
   });
   for (const [description, update] of [
