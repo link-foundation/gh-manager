@@ -492,6 +492,47 @@ see [the read-only diagnosis example](examples/diagnose-repository.js) and
 ### security
 
 ```bash
+gh-manager security status owner/repo --feature dependency-graph --json
+gh-manager security advanced owner/repo
+gh-manager security advanced owner/repo --enable --dry-run --json
+gh-manager security advanced owner/repo --enable --yes
+gh-manager security advanced owner/repo --enable --yes --rerun
+gh-manager repo status owner/repo --json
+gh-manager doctor owner/repo --actor LOGIN --prm-profile /path/to/dedicated/prm/profile
+```
+
+Use `--feature` to read one setting. Features with an API reader stay on the
+API even when the answer is inconclusive. A page-only setting uses the browser.
+A successful SBOM supplies positive evidence for the graph. HTTP 403 can mean
+inaccessible and 404 can mean unavailable. Check `probe` and `httpStatus` before
+acting. The full check can confirm a setting independently on the page.
+
+`security advanced` previews private vulnerability reporting on public repositories,
+Dependabot alerts, security updates, the dependency graph and grouped security
+updates. It leaves paid options, code scanning and all other controls alone.
+Only `--enable` applies the preset. Repeat the command to resume after an
+interruption. It rechecks prerequisites, skips established protections and verifies
+each change. Add `--rerun` to request retries of failed jobs with explicit log
+evidence for a verified change. Recheck status after the retry finishes.
+
+`repo status`, full `security status` and Doctor include `advanced.settings`,
+`advanced.warnings` and `advanced.ready`. Pending, inaccessible, paused and
+policy-blocked settings require attention. A missing `paused` field means GitHub
+did not supply it. A paused updater can still show `enabled: true`.
+Optional warnings are separate from `diagnostics[].blockers`. The latter
+includes job links and, for proven missing prerequisites, a targeted command.
+Inspect `diagnostics[].codeql` for the workflow, latest default-branch evidence,
+historical configurations, analysis errors and sibling job failures.
+
+Use `--prm-profile` only with a trusted, dedicated running PRM profile. Supply
+its Chromium user data directory containing the loopback endpoint record.
+The selected GitHub API user must match the page. A matching settings tab
+can be borrowed while the screen is locked. Other tabs stay in place.
+If prompted, finish authentication in PRM and rerun the command. The CLI
+does not copy cookies, start PRM or fall back to a different account.
+See the [security evidence and regression matrix](docs/issue-90.md).
+
+```bash
 gh-manager security status link-foundation/gh-manager
 gh-manager security dependency-graph link-foundation/gh-manager --enable
 gh-manager security vulnerability-alerts link-foundation/gh-manager --enable --yes
@@ -533,8 +574,7 @@ The dependency graph is why the domain exists. A repository whose graph is off
 fails `actions/dependency-review` with "Dependency review is not supported on
 this repository", and GitHub publishes no REST endpoint, no GraphQL mutation,
 and no `gh` command for the toggle — only the page. gh-manager clicks it and
-then asks for the SBOM the graph makes possible, because that document is the
-only evidence the graph is on.
+then asks for the SBOM the graph makes possible, and can verify a lagging graph on the settings page.
 
 Every change asks for a confirmation, however the repository was named: turning
 a protection off removes it, and turning one on can start alerting a whole
