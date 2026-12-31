@@ -12,7 +12,8 @@ import { expiredRun, unavailableLogs, validateRetentionDays } from './logs.js';
 import { runProgress } from './progress.js';
 import { observe } from './polling.js';
 import { failureReport } from './failure-report.js';
-import { discoverJobs, retryJobRead, JobsUnavailableError } from './jobs.js';
+import { retryJobRead } from './job-reader.js';
+import { discoverJobs, JobsUnavailableError } from './jobs.js';
 
 function runTarget(run, repo) {
   const url = String(run).match(
@@ -39,15 +40,16 @@ export function createRunManager({ rest, log, now = Date.now, sleep } = {}) {
         onResponse
       );
     },
-    jobs(target, id, { attempt, onResponse } = {}) {
-      validateJobIds(id, attempt);
+    jobs(target, id, options = {}) {
+      validateJobIds(id, options.attempt);
       return discoverJobs({
-        rest: readerFor(rest, onResponse),
+        ...options,
+        rest: jobClient(rest, options),
         repo: repositoryTarget(target),
         id,
-        attempt,
         sleep,
         log,
+        now,
       });
     },
     job(target, id) {
@@ -383,4 +385,20 @@ function readerFor(rest, onResponse) {
         request: (path) => observe(rest, path, onResponse),
       }
     : rest;
+}
+
+// A caller with its own cancellation or progress stream needs an independent GET.
+function jobClient(
+  rest,
+  { signal, deadline, timeoutMs, onProgress, onResponse }
+) {
+  if (
+    signal ||
+    deadline !== undefined ||
+    timeoutMs !== undefined ||
+    onProgress
+  ) {
+    return rest;
+  }
+  return readerFor(rest, onResponse);
 }

@@ -220,6 +220,45 @@ By default, both latest-view and `.jobs(repo, runId, { attempt })` reads retry t
 never automatically retried. Debug messages use the optional logger and are off
 by default.
 
+For a large run, supply a single budget to cover every page, retry wait,
+check-run lookup, individual job and final run validation.
+
+```js
+const jobs = await runs.jobs(repo, runId, {
+  attempt: 3,
+  timeoutMs: 60000,
+  signal: controller.signal,
+  onProgress: (event) => console.error(JSON.stringify(event)),
+});
+```
+
+An optional `deadline` is an absolute Unix timestamp in milliseconds. The
+earlier limit wins. Omitting both limits keeps existing timing behavior.
+The effective wait must fit a JavaScript timer (at most 2,147,483,647 ms).
+Custom REST clients should honor the supplied signal to stop underlying I/O.
+Discovery rejects promptly even if a custom client ignores it.
+
+`onProgress` receives `request`, `page`, `retry` and `fallback` events.
+The source identifies `jobs`, `check_runs`, `run` or an individual `job`.
+Pages are one-based, with a cumulative count per inventory and a total when
+available. Retries include the retry number, wait in milliseconds and a safe
+reason. Events omit URLs, headers, job names, response bodies and raw errors.
+Only the failed page is retried. If transient 5xx errors persist at 100 jobs
+per page, discovery switches once to 25 for the rest of the list, keeping
+the attempt endpoint or latest filter. For example, after 100 jobs, it
+resumes at page 5 of size 25. The fallback event reports the new `perPage`
+and page. Each size uses the same bounded retry policy and shares the
+original deadline. Conflicting run or requested attempt IDs and duplicate
+jobs are rejected.
+
+Treat `JobsUnavailableError` as unknown, including `job-discovery-timeout`,
+`job-discovery-cancelled` and `incomplete-job-inventory`. Counts in progress
+events cannot establish that there are no failed jobs. Discovery rejects
+duplicate IDs, changing totals and truncated pages. When GitHub reports a
+total, recovery must match it and include previously seen IDs. Without a
+total, recovery discards partial pages and relies on independently validated
+check runs.
+
 If the job list remains unavailable, discovery reads all source commit check-runs
 with `filter=all`, selects the run's check suite, and validates each Actions URL
 and individual job response against the exact repository, run ID, SHA and attempt.
@@ -249,7 +288,7 @@ prints these fields. Private repositories require Actions read permission and
 Checks read permission for the fallback; inaccessible evidence stays unavailable.
 
 ```sh
-node examples/discover-actions-jobs.js owner/project 123456
+node examples/discover-actions-jobs.js owner/project 123456 3
 node --test --test-timeout=30000 tests/job-recovery.test.js tests/repair-verification.test.js tests/repair-cli.test.js tests/doctor.test.js
 ```
 

@@ -21,9 +21,9 @@ describe('job-list infrastructure recovery', () => {
     );
     assert.equal(
       api.calls.filter((c) => c.path.endsWith('/runs/1/jobs')).length,
-      3
+      6
     );
-    assert.deepEqual(sleeps, [250, 500]);
+    assert.deepEqual(sleeps, [250, 500, 250, 500]);
     assert.equal(jobs[0].id, 2);
     assert.equal(jobs[0].run_attempt, 1);
     assert.equal(jobs[0].head_sha, recoverySha);

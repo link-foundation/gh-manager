@@ -71,7 +71,7 @@ export function readPolicy(retries) {
   if (!Number.isSafeInteger(retries) || retries < 0 || retries > 3) {
     throw new RangeError('readRetries must be an integer from 0 to 3.');
   }
-  return async (path, { method = 'GET', signal }, operation) => {
+  return async (path, { method = 'GET', signal, onRetry }, operation) => {
     const limit = /^(GET|HEAD)$/i.test(method) ? retries : 0;
     for (let index = 0; ; index++) {
       signal?.throwIfAborted();
@@ -94,7 +94,18 @@ export function readPolicy(retries) {
         }
         return result;
       }
+      onRetry?.({
+        retry: index + 1,
+        wait,
+        reason: retryReason(outcome),
+      });
       await sleep(wait, undefined, { signal });
     }
   };
+}
+
+function retryReason(outcome) {
+  return outcome.code || !Number.isInteger(outcome.status)
+    ? 'read-error'
+    : `http-${outcome.status}`;
 }

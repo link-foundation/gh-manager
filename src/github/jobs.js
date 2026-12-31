@@ -1,14 +1,12 @@
 import { CliError } from '../exit-codes.js';
 import { repoPath } from './rest.js';
 import { repoSlug } from './repo.js';
-import { pages } from './discovery.js';
-import { delay } from '../verification.js';
-
-const transient = (error) =>
-  error.status >= 500 &&
-  error.status <= 599 &&
-  !error.retryAfter &&
-  String(error.remaining) !== '0';
+import {
+  boundedDiscovery,
+  inventory,
+  jobReader,
+  transient,
+} from './job-reader.js';
 
 /** A missing inventory is infrastructure evidence, never an empty green run. */
 export class JobsUnavailableError extends CliError {
@@ -27,23 +25,6 @@ export class JobsUnavailableError extends CliError {
       sha: run?.head_sha ?? null,
       nextAction,
     };
-  }
-}
-
-/** Retry only reads: an ambiguous mutation must never be sent twice. */
-export async function retryJobRead(read, { sleep = delay, log, rest } = {}) {
-  for (let retry = 0; ; retry++) {
-    try {
-      return await read();
-    } catch (error) {
-      if (rest?.readRetries || !transient(error) || retry === 2) {
-        throw error;
-      }
-      log?.debug(
-        `Actions job read: HTTP ${error.status}; retry ${retry + 1}/2`
-      );
-      await sleep(250 * 2 ** retry);
-    }
   }
 }
 
@@ -84,45 +65,6 @@ export function validJob(job, repo, run, id) {
   );
 }
 
-async function sourceChecks(rest, base, sha) {
-  let total;
-  let received = 0;
-  const reader = {
-    request: async (path) => {
-      const body = await rest.request(path);
-      if (
-        !Number.isSafeInteger(body?.total_count) ||
-        body.total_count < 0 ||
-        (total !== undefined && total !== body.total_count)
-      ) {
-        throw new Error('incomplete-check-inventory');
-      }
-      total = body.total_count;
-      if (!Array.isArray(body.check_runs)) {
-        throw new Error('incomplete-check-inventory');
-      }
-      received += body.check_runs.length;
-      if (received > total) {
-        throw new Error('incomplete-check-inventory');
-      }
-      return body;
-    },
-  };
-  const checks = await pages(
-    reader,
-    `${base}/commits/${sha}/check-runs`,
-    'check_runs',
-    { query: { filter: 'all' } }
-  );
-  if (
-    checks.length !== total ||
-    new Set(checks.map((c) => c.id)).size !== checks.length
-  ) {
-    throw new Error('incomplete-check-inventory');
-  }
-  return checks;
-}
-
 function validRun(run, repo, id, attempt) {
   return (
     run?.id === id &&
@@ -153,8 +95,9 @@ function agreesWithCheck(job, check) {
   );
 }
 
-async function collectJobs({ checks, rest, repo, run, attempt, read, fail }) {
+async function collectJobs({ checks, reader, repo, run, attempt, fail }) {
   const jobs = new Map();
+  let count = 0;
   for (const check of checks) {
     const jobId = jobIdFromUrl(check.details_url, repo, run.id);
     const belongs = check.check_suite?.id === run.check_suite_id;
@@ -164,9 +107,11 @@ async function collectJobs({ checks, rest, repo, run, attempt, read, fail }) {
     if (!belongs || !jobId || check.head_sha !== run.head_sha) {
       throw fail('check-run-provenance-mismatch');
     }
-    const job = await read(() =>
-      rest.request(`${repoPath(repo)}/actions/jobs/${jobId}`)
-    );
+    const job = await reader.read(`${repoPath(repo)}/actions/jobs/${jobId}`, {
+      source: 'job',
+      count,
+    });
+    count++;
     if (!validJob(job, repo, run, jobId) || !agreesWithCheck(job, check)) {
       throw fail('individual-job-provenance-mismatch');
     }
@@ -178,25 +123,41 @@ async function collectJobs({ checks, rest, repo, run, attempt, read, fail }) {
   return [...jobs.values()];
 }
 
-async function recoverJobs(rest, repo, id, attempt, read) {
+async function recoverJobs(reader, repo, id, attempt, partial) {
   let run;
   const fail = (reason) => new JobsUnavailableError(repo, id, reason, run);
   try {
     const base = repoPath(repo);
-    run = await read(() => rest.request(`${base}/actions/runs/${id}`));
+    run = await reader.read(`${base}/actions/runs/${id}`, { source: 'run' });
     if (!validRun(run, repo, id, attempt)) {
       throw fail('incomplete-run-evidence');
     }
-    const checks = await read(() => sourceChecks(rest, base, run.head_sha));
+    const checks = await inventory(
+      reader,
+      `${base}/commits/${run.head_sha}/check-runs`,
+      'check_runs',
+      { filter: 'all' },
+      () => fail('incomplete-check-inventory')
+    );
     const result = await collectJobs({
       checks,
-      rest,
+      reader,
       repo,
       run,
       attempt,
-      read,
       fail,
     });
+    // Without a declared total, discard the partial list and rely solely
+    // on the independently validated check inventory.
+    if (partial.total !== undefined) {
+      const recovered = new Set(result.map((job) => job.id));
+      if (
+        partial.total !== result.length ||
+        [...partial.ids].some((jobId) => !recovered.has(jobId))
+      ) {
+        throw fail('incomplete-job-evidence');
+      }
+    }
     if (
       !result.length ||
       !result.some((j) => j.run_attempt === (attempt ?? run.run_attempt))
@@ -209,7 +170,9 @@ async function recoverJobs(rest, repo, id, attempt, read) {
     ) {
       throw fail('incomplete-job-status');
     }
-    const after = await read(() => rest.request(`${base}/actions/runs/${id}`));
+    const after = await reader.read(`${base}/actions/runs/${id}`, {
+      source: 'run',
+    });
     if (
       [
         'id',
@@ -231,22 +194,39 @@ async function recoverJobs(rest, repo, id, attempt, read) {
   }
 }
 
-export async function discoverJobs({ rest, repo, id, attempt, sleep, log }) {
-  const read = (operation) => retryJobRead(operation, { sleep, log, rest });
-  const path = `${repoPath(repo)}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ''}/jobs`;
-  try {
-    return await read(() =>
-      pages(rest, path, 'jobs', { query: attempt ? {} : { filter: 'latest' } })
-    );
-  } catch (error) {
-    if (!transient(error)) {
-      throw error;
+export function discoverJobs(options) {
+  const { repo, id, attempt, log } = options;
+  const fail = (reason) =>
+    new JobsUnavailableError(repo, id, reason, { run_attempt: attempt });
+  return boundedDiscovery(options, fail, async (signal, check) => {
+    const reader = jobReader(options, signal, check);
+    const partial = { ids: new Set(), attempt, id };
+    const path = `${repoPath(repo)}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ''}/jobs`;
+    try {
+      return await inventory(
+        reader,
+        path,
+        'jobs',
+        attempt ? {} : { filter: 'latest' },
+        () => fail('incomplete-job-inventory'),
+        partial
+      );
+    } catch (error) {
+      if (!transient(error)) {
+        throw error;
+      }
+      log?.debug(
+        `Actions job list unavailable for run ${id}; validating source check-runs`
+      );
+      reader.report({
+        type: 'fallback',
+        source: 'check_runs',
+        reason: `http-${error.status}`,
+        count: partial.ids.size,
+      });
+      return recoverJobs(reader, repo, id, attempt, partial);
     }
-    log?.debug(
-      `Actions job list unavailable for run ${id}; validating source check-runs`
-    );
-    return recoverJobs(rest, repo, id, attempt, read);
-  }
+  });
 }
 
 function recordJob(jobs, job, check, run, fail) {
