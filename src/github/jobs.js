@@ -147,12 +147,16 @@ async function recoverJobs(reader, repo, id, attempt, partial) {
       attempt,
       fail,
     });
-    const recovered = new Set(result.map((job) => job.id));
-    if (
-      (partial.total !== undefined && partial.total !== result.length) ||
-      [...partial.ids].some((jobId) => !recovered.has(jobId))
-    ) {
-      throw fail('incomplete-job-evidence');
+    // Without a declared total, discard the partial list and rely solely
+    // on the independently validated check inventory.
+    if (partial.total !== undefined) {
+      const recovered = new Set(result.map((job) => job.id));
+      if (
+        partial.total !== result.length ||
+        [...partial.ids].some((jobId) => !recovered.has(jobId))
+      ) {
+        throw fail('incomplete-job-evidence');
+      }
     }
     if (
       !result.length ||

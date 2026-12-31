@@ -248,8 +248,10 @@ Only the failed page is retried.
 Treat `JobsUnavailableError` as unknown, including `job-discovery-timeout`,
 `job-discovery-cancelled` and `incomplete-job-inventory`. Counts in progress
 events cannot establish that there are no failed jobs. Discovery rejects
-duplicate IDs, changing totals, truncated pages and fallback results that
-omit previously seen jobs or disagree with the reported total.
+duplicate IDs, changing totals and truncated pages. When GitHub reports a
+total, recovery must match it and include previously seen IDs. Without a
+total, recovery discards partial pages and relies on independently validated
+check runs.
 
 If the job list remains unavailable, discovery reads all source commit check-runs
 with `filter=all`, selects the run's check suite, and validates each Actions URL
