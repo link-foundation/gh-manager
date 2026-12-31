@@ -16,6 +16,8 @@ import { CliError, EXIT_CODES } from '../exit-codes.js';
  */
 export const FLAG_SPECS = {
   'app-dir': { key: 'appDir', type: 'string' },
+  'prm-profile': { key: 'prmProfile', type: 'string' },
+  feature: { key: 'feature', type: 'string' },
   org: { key: 'org', type: 'string' },
   repo: { key: 'repo', type: 'string' },
   env: { key: 'environment', type: 'string' },

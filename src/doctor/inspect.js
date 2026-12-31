@@ -3,7 +3,13 @@ import { repositoryTarget } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { findSecurityFeature } from '../security/features.js';
-import { isWorkflowFile, workflowRequirements } from './workflows.js';
+import { advanced as readAdvanced } from '../security/advanced.js';
+import { diagnostics } from '../security/diagnostics.js';
+import {
+  isWorkflowFile,
+  workflowRequirements,
+  wrapperRequirements,
+} from './workflows.js';
 import { correlateSecrets } from './actions-secrets.js';
 import { logRequirements } from './logs.js';
 
@@ -55,7 +61,7 @@ async function readFinding({ finding, advanced, repo, pages, settings }) {
 
 export async function inspectRepository(
   target,
-  { rest, log, repos, runs, pages, gateway, actionsSecrets }
+  { rest, log, repos, runs, pages, gateway, actionsSecrets, snapshot, baseline }
 ) {
   const repo = repositoryTarget(target);
   const entry = {
@@ -64,8 +70,8 @@ export async function inspectRepository(
     errors: [],
     reruns: [],
   };
-  log?.debug(`doctor: inspecting ${entry.repository}`);
-  const metadata = await rest.request(repoPath(repo));
+  log.debug(`doctor: inspecting ${entry.repository}`);
+  const metadata = snapshot ?? (await rest.request(repoPath(repo)));
   if (!metadata.default_branch) {
     throw new CliError('GitHub did not return a default branch.');
   }
@@ -89,17 +95,26 @@ export async function inspectRepository(
         entry.errors.push({ file: file.path, error: error.message });
       }
     }
+    requirements.push(
+      ...(await wrapperRequirements(
+        files,
+        repos,
+        repo,
+        metadata.default_branch
+      ))
+    );
   } catch (error) {
     entry.errors.push({ source: 'workflows', error: error.message });
   }
   const latest = [];
+  let failures = [];
   try {
-    const failures = await runs.failuresForRepository(repo, {
+    failures = await runs.failuresForRepository(repo, {
       branch: metadata.default_branch,
       includeWorkflow: isWorkflowFile,
       onRun: (run, path, jobs) => {
         // A failed job lookup is already recorded as incomplete log evidence.
-        if (actionsSecrets && jobs !== null) {
+        if (jobs !== null) {
           latest.push({ run, path, jobs });
         }
       },
@@ -139,9 +154,47 @@ export async function inspectRepository(
       item.required === 'disabled'
   );
   const settings = gateway(repo);
+  if (settings.readStatus) {
+    entry.advanced = baseline ?? (await readAdvanced(settings, metadata));
+    entry.diagnostics = await diagnostics({
+      repo,
+      rest,
+      runs,
+      branch: metadata.default_branch,
+      latest,
+      failures,
+      baseline: entry.advanced,
+      settings,
+      advanced,
+    });
+  }
+  if (baseline) {
+    return entry;
+  }
+  return collectFindings(entry, {
+    requirements,
+    advanced,
+    repo,
+    pages,
+    settings,
+  });
+}
+async function collectFindings(
+  entry,
+  { requirements, advanced, repo, pages, settings }
+) {
   for (const finding of combine(requirements)) {
     try {
-      await readFinding({ finding, advanced, repo, pages, settings });
+      const existing = entry.advanced?.settings.find(
+        (row) => row.id === finding.setting
+      );
+      if (existing) {
+        finding.current = existing.state;
+        finding.fixable = existing.condition === 'disabled';
+        finding.reason = existing.reason;
+      } else {
+        await readFinding({ finding, advanced, repo, pages, settings });
+      }
       if (finding.current !== finding.required) {
         entry.findings.push({ ...finding, resolved: false });
       }

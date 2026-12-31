@@ -6,6 +6,8 @@
  * and lets tests replace the browser, the API, and the confirmation prompt.
  */
 
+import { repoSlug } from '../github/repo.js';
+import { attachPrm } from '../browser/prm.js';
 import { openBrowserSession } from '../browser/session.js';
 import { ensureAppDir, resolveOwner, resolveSettings } from '../config.js';
 import { identify, validLogin } from '../github/actor.js';
@@ -108,6 +110,13 @@ export function createRunContext({
   let sessionPromise = null;
   let gateway = null;
   const securityGateways = new Map();
+  const shared = securitySessions({
+    flags,
+    apiIdentity,
+    getSession,
+    deps,
+    log,
+  });
   let authRefreshAttempted = false;
 
   /**
@@ -214,7 +223,7 @@ export function createRunContext({
      * @returns {Object} Security gateway
      */
     security(repo) {
-      const key = `${repo.owner}/${repo.name}`;
+      const key = repoSlug(repo);
 
       if (!securityGateways.has(key)) {
         securityGateways.set(
@@ -223,7 +232,7 @@ export function createRunContext({
             repo,
             rest,
             log,
-            getSession,
+            getSession: () => shared.get(repo),
           })
         );
       }
@@ -236,15 +245,43 @@ export function createRunContext({
      * @returns {Promise<void>} Resolves after closing the browser
      */
     async close() {
-      if (!sessionPromise) {
-        return;
-      }
-
+      await shared.close();
       try {
-        const session = await sessionPromise;
-        await session.close();
+        await (await sessionPromise)?.close();
       } catch {
         log.debug('Session cleanup skipped.');
+      }
+    },
+  };
+}
+
+function securitySessions({ flags, apiIdentity, getSession, deps, log }) {
+  const shared = new Map();
+  async function securitySession(repo) {
+    if (!flags.prmProfile) {
+      return getSession();
+    }
+    const actor = await apiIdentity();
+    const key = `${repo.owner}/${repo.name}`;
+    if (!shared.has(key)) {
+      shared.set(
+        key,
+        (deps.attachPrm ?? attachPrm)({
+          profile: flags.prmProfile,
+          actor,
+          repo,
+        })
+      );
+    }
+    return shared.get(key);
+  }
+  return {
+    get: securitySession,
+    async close() {
+      for (const pending of shared.values()) {
+        await pending
+          .then((session) => session.close())
+          .catch(() => log.debug('PRM session cleanup skipped.'));
       }
     },
   };

@@ -29,6 +29,34 @@ import {
 
 /** How long to wait for a clicked toggle to show its new state. */
 const SETTLE_TIMEOUT_MS = 10000;
+const identities = new WeakMap();
+
+export async function checkPage(session, repo) {
+  const url = await session.commander.getUrl();
+  if (url !== repoSecuritySettingsUrl(repo)) {
+    throw new CliError(
+      'Security settings redirected. Complete any GitHub prompt in the authorized profile and retry.',
+      EXIT_CODES.AUTH
+    );
+  }
+  const state = await readPageState(session.commander);
+  if (session.shared && !state.login) {
+    throw new CliError(
+      'Complete the GitHub prompt in PRM and retry.',
+      EXIT_CODES.AUTH
+    );
+  }
+  assertSignedIn(state);
+  const expected = session.expectedLogin ?? identities.get(session);
+  if (expected && state.login.toLowerCase() !== expected.toLowerCase()) {
+    throw new CliError(
+      'GitHub browser identity does not match the selected account.',
+      EXIT_CODES.AUTH
+    );
+  }
+  identities.set(session, state.login);
+  return state;
+}
 
 /**
  * Read every security row of the open page, optionally marking one control.
@@ -65,10 +93,21 @@ async function inspect(session, mark, feature) {
  * @param {Object} options.log - Logger
  * @returns {Promise<Object<string, Object>>} Row state by feature id
  */
-export async function readSecurityFeatures(session, { repo, log, feature }) {
-  const landed = await gotoUrl(session, repoSecuritySettingsUrl(repo));
-  const state = await readPageState(session.commander);
-  assertSignedIn(state);
+export async function readSecurityFeatures(
+  session,
+  { repo, log, feature, refresh = false }
+) {
+  const landed = repoSecuritySettingsUrl(repo);
+  const current = await session.commander.getUrl();
+  if (session.shared && current !== landed) {
+    await checkPage(session, repo);
+  }
+  if (refresh && session.shared) {
+    await session.page.reload({ waitUntil: 'domcontentloaded' });
+  } else if (current !== landed || refresh) {
+    await gotoUrl(session, landed);
+  }
+  const state = await checkPage(session, repo);
 
   if (state.notFound) {
     throw new CliError(
@@ -145,6 +184,7 @@ export async function setSecurityFeature(
     });
   }
 
+  await checkPage(session, repo);
   await clickMarked(session, { label });
 
   const { value } = await pollFor(session, {
@@ -153,5 +193,6 @@ export async function setSecurityFeature(
     timeout: settleTimeout,
   });
 
+  await checkPage(session, repo);
   return { changed: true, reported: value.found ? value.state : null };
 }
