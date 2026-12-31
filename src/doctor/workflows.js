@@ -95,3 +95,53 @@ function parseWorkflow(content, path) {
   const workflow = document.toJS();
   return { lineCounter, document, workflow: workflow?.jobs ?? {} };
 }
+
+// Resolve only literal repository-local scripts referenced by parsed run steps.
+export async function wrapperRequirements(files, repos, repo, ref) {
+  const paths = new Set();
+  for (const file of files.filter((item) => isWorkflowFile(item.path))) {
+    const jobs = parseDocument(file.content).toJS()?.jobs ?? {};
+    for (const job of Object.values(jobs)) {
+      for (const step of job.steps ?? []) {
+        for (const match of String(step.run ?? '').matchAll(
+          /(?:^|\n)\s*(?:(?:bash|sh|node|bun|python3?)\s+)?(?:\.\/)?([\w./-]+\.(?:sh|m?js|cjs|py|ts))\b/g
+        )) {
+          if (!match[1].startsWith('/') && !match[1].includes('..')) {
+            paths.add(match[1]);
+          }
+        }
+      }
+    }
+  }
+  if (!paths.size) {
+    return [];
+  }
+  const scripts = await repos.files(repo, {
+    ref,
+    match: [...paths],
+    content: true,
+  });
+  return scripts.flatMap(({ path, content }) => {
+    const index = content
+      .split('\n')
+      .findIndex(
+        (line) =>
+          !/^\s*(?:#|\/\/)/.test(line) &&
+          /dependency-graph\/compare\b/i.test(line)
+      );
+    return index < 0
+      ? []
+      : [
+          {
+            setting: 'dependency-graph',
+            required: 'enabled',
+            evidence: {
+              kind: 'file',
+              file: path,
+              line: index + 1,
+              text: 'Dependency graph comparison in workflow script',
+            },
+          },
+        ];
+  });
+}

@@ -37,6 +37,7 @@ export function formatUsage(domains) {
     '  --account <login>     Personal account that owns the packages',
     '  --actor <login>       Select a GitHub API account on --host github.com',
     '  --resume <reference> --choice <number>   Resume selection (0 cancels)',
+    '  --prm-profile <dir>   Use an authorized PRM browser for security settings',
     '  --same-user           Require matching API and browser users',
     '  --package-type <type> Package ecosystem (default: container)',
     '  --pattern <glob>      Select packages by name pattern',

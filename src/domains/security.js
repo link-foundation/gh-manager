@@ -11,7 +11,19 @@
 
 import { CliError, EXIT_CODES, exitCodeForError } from '../exit-codes.js';
 import { repoSlug, resolveRepoTargets } from '../github/repo.js';
-import { SECURITY_FEATURES } from '../security/features.js';
+import { repoPath } from '../github/rest.js';
+import { retryResolvedJobs } from '../doctor/repair.js';
+import { logRequirements } from '../doctor/logs.js';
+import { isWorkflowFile } from '../doctor/workflows.js';
+import { inspectRepository } from '../doctor/inspect.js';
+import { createRepoManager } from '../github/repos.js';
+import { createRunManager } from '../github/runs.js';
+import { printDiagnostics } from '../security/diagnostics.js';
+import { advanced } from '../security/advanced.js';
+import {
+  SECURITY_FEATURES,
+  findSecurityFeature,
+} from '../security/features.js';
 import { applyAll, confirmPlan, printJson, reportDryRun } from './targets.js';
 
 /**
@@ -54,44 +66,124 @@ function describeSource(source) {
  * @param {Object} context - Run context
  * @returns {Promise<number>} Exit code
  */
-async function status(context) {
-  const repos = resolveRepoTargets(context);
-  const report = [];
-  const failures = [];
+function details(feature) {
+  const probe = feature.probe
+    ? `  GET ${feature.probe} HTTP ${feature.httpStatus} ${
+        feature.probeReason ?? ''
+      }`
+    : '';
+  const pause =
+    typeof feature.paused === 'boolean' ? `  paused=${feature.paused}` : '';
+  const condition =
+    feature.condition && feature.condition !== feature.state
+      ? `  ${feature.condition}`
+      : '';
+  return (
+    probe + pause + condition + (feature.warning ? `  ${feature.warning}` : '')
+  );
+}
 
-  for (const repo of repos) {
-    try {
-      report.push({
-        repository: repoSlug(repo),
-        features: await context.security(repo).readAll(),
-      });
-    } catch (error) {
-      failures.push(error);
-      context.log.error(`${repoSlug(repo)}: ${error.message}`);
+export function printSecurity(log, entry) {
+  const width = Math.max(
+    ...SECURITY_FEATURES.map((feature) => feature.id.length)
+  );
+  const reasons = new Set();
+  for (const feature of entry.features ?? entry.advanced.settings) {
+    const suffix =
+      feature.differsFromDefault === true
+        ? `  (differs from default: ${feature.defaultState})`
+        : feature.defaultState === 'unknown'
+          ? '  (default unknown)'
+          : '';
+    log.info(
+      `  ${feature.id.padEnd(width)}  ${feature.state}${suffix}${describeSource(
+        feature.source
+      )}${details(feature)}`
+    );
+    if (feature.reason || feature.error) {
+      reasons.add(feature.error ?? feature.reason);
     }
   }
+  for (const reason of reasons) {
+    log.warn(reason);
+  }
+  for (const warning of entry.advanced?.warnings ?? []) {
+    log.warn(`  ${warning}`);
+  }
+}
 
-  if (context.flags.json) {
-    printJson(context, report);
-  } else {
-    const width = Math.max(
-      ...SECURITY_FEATURES.map((feature) => feature.id.length)
-    );
-
-    for (const entry of report) {
-      context.log.info(entry.repository);
-
-      for (const feature of entry.features) {
-        context.log.info(
-          `  ${feature.id.padEnd(width)}  ${feature.state}${feature.differsFromDefault === true ? `  (differs from default: ${feature.defaultState})` : feature.defaultState === 'unknown' ? '  (default unknown)' : ''}${describeSource(feature.source)}`
-        );
+async function readReport(context, repo, feature, preset, apply) {
+  const gateway = context.security(repo);
+  const repository = repoSlug(repo);
+  if (feature) {
+    return {
+      repository,
+      features: [
+        await gateway.readStatus(feature, { apiOnly: Boolean(feature.read) }),
+      ],
+    };
+  }
+  const metadata = await context.rest.send(repoPath(repo));
+  if (preset) {
+    if (!metadata.ok) {
+      throw new CliError(
+        `Cannot verify repository applicability, HTTP ${metadata.status}`
+      );
+    }
+    const entry = {
+      repository,
+      advanced: await advanced(gateway, metadata.body, { apply }),
+    };
+    if (apply && context.flags.rerun) {
+      try {
+        await retryAdvanced(context, repo, entry, metadata.body.default_branch);
+      } catch (error) {
+        entry.errors = [{ error: error.message }];
       }
     }
+    return entry;
   }
+  const features = await gateway.readAll(metadata);
+  const entry = {
+    repository,
+    features,
+    advanced: await advanced(gateway, metadata.body ?? {}, { features }),
+  };
+  if (metadata.body?.default_branch) {
+    await addDiagnostics(context, repo, metadata.body, entry);
+  }
+  return entry;
+}
 
-  return failures.length === 0
-    ? EXIT_CODES.SUCCESS
-    : exitCodeForError(failures[0]);
+export async function status(context, preset = false) {
+  const repos = resolveRepoTargets(context);
+  const { flags } = context;
+  const { feature, apply } = await planSecurity(context, preset, repos);
+  const report = [];
+  let code = EXIT_CODES.SUCCESS;
+  for (const repo of repos) {
+    try {
+      const entry = await readReport(context, repo, feature, preset, apply);
+      report.push(entry);
+      if (apply && (!entry.advanced.ready || entry.errors?.length)) {
+        code = EXIT_CODES.FAILURE;
+      }
+    } catch (error) {
+      code = exitCodeForError(error);
+      context.log.error(`${repoSlug(repo)} ${error.message}`);
+    }
+  }
+  if (flags.json) {
+    printJson(context, report);
+  } else {
+    for (const entry of report) {
+      context.log.info(entry.repository);
+      printSecurity(context.log, entry);
+      printDiagnostics(context.log, entry);
+      printRetries(context.log, entry);
+    }
+  }
+  return code;
 }
 
 /**
@@ -156,7 +248,8 @@ export const securityDomain = {
   name: 'security',
   summary: "Read and set a repository's code security settings",
   usage: [
-    'gh-manager security status <owner>/<repo> [--json]',
+    'gh-manager security status <owner>/<repo> [--feature <id>] [--json] [--prm-profile <directory>]',
+    'gh-manager security advanced <owner>/<repo> [--enable --yes] [--rerun] [--dry-run] [--json]',
     'gh-manager security dependency-graph <owner>/<repo> --enable',
     'gh-manager security vulnerability-alerts <owner>/<repo> --enable --yes',
     'gh-manager security secret-scanning <owner>/<repo> --disable',
@@ -192,6 +285,10 @@ export const securityDomain = {
         );
       },
     },
+    advanced: {
+      summary: 'Preview or enable the five dependency and reporting settings',
+      run: (context) => status(context, true),
+    },
     status: {
       summary: 'Show every code security setting of a repository',
       run: status,
@@ -201,3 +298,77 @@ export const securityDomain = {
     ),
   },
 };
+
+async function addDiagnostics(context, repo, snapshot, entry) {
+  const { rest, log } = context;
+  const result = await inspectRepository(repo, {
+    rest,
+    log,
+    snapshot,
+    baseline: entry.advanced,
+    repos: createRepoManager({ rest, log }),
+    runs: createRunManager({ rest, log }),
+    gateway: () => context.security(repo),
+  });
+  entry.diagnostics = result.diagnostics;
+  entry.errors = result.errors;
+}
+
+function printRetries(log, entry) {
+  for (const retry of entry.reruns ?? []) {
+    log.info(`Run ${retry.runId} ${retry.job ?? ''} ${retry.status}`);
+  }
+  for (const issue of entry.errors ?? []) {
+    log.warn(issue.error ?? issue.reason);
+  }
+}
+
+async function retryAdvanced({ rest, log }, repo, entry, branch) {
+  const changed = entry.advanced.settings.filter(
+    (row) => row.result?.changed && row.condition === 'enabled'
+  );
+  entry.reruns = [];
+  entry.errors = [];
+  if (!changed.length) {
+    return;
+  }
+  const runs = createRunManager({ rest, log });
+  const failures = await runs.failuresForRepository(repo, {
+    branch,
+    includeWorkflow: isWorkflowFile,
+  });
+  const requirements = failures.flatMap(logRequirements);
+  entry.errors = failures
+    .filter((item) => item.status === 'unknown')
+    .map(({ runId, reason }) => ({ runId, reason }));
+  const findings = changed.map((row) => ({
+    result: row.result,
+    resolved: true,
+    evidence: requirements
+      .filter((item) => item.setting === row.id)
+      .map((item) => item.evidence),
+  }));
+  await retryResolvedJobs({ ...entry, findings }, { runs, rest });
+}
+
+async function planSecurity(context, preset, repos) {
+  const { flags } = context;
+  const feature = flags.feature ? findSecurityFeature(flags.feature) : null;
+  if (preset && (flags.disable || feature)) {
+    throw new CliError(
+      'Use security advanced with no switches to preview or --enable to apply.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const apply = preset && flags.enable && !flags.dryRun;
+  if (apply) {
+    await confirmPlan(context, {
+      title: flags.rerun
+        ? 'Enable the five settings and retry affected failed jobs'
+        : 'Enable the five advanced security settings',
+      items: repos.map(repoSlug),
+      always: true,
+    });
+  }
+  return { feature, apply };
+}

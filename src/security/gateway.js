@@ -10,11 +10,13 @@
  */
 
 import { CliError, EXIT_CODES } from '../exit-codes.js';
+import { toolStatus } from '../browser/tool-status.js';
 import { workflowFiles } from '../secrets/workflows.js';
 import { workflowRequirements } from '../doctor/workflows.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import {
+  checkPage,
   readSecurityFeatures,
   setSecurityFeature,
 } from '../browser/security-settings.js';
@@ -56,6 +58,7 @@ function createSecurityReaders({
   const slug = repoSlug(repo);
   let pageRows = null;
   let pageError = null;
+  let refresh = false;
 
   /**
    * Read every row of the settings page, keeping the reading for this run.
@@ -69,10 +72,18 @@ function createSecurityReaders({
     if (pageError && !fresh) {
       throw pageError;
     }
+    if (pageRows && !fresh) {
+      await checkPage(await getSession(), repo);
+    }
     if (fresh || !pageRows) {
       try {
         const session = await getSession();
-        pageRows = await readSecurityFeatures(session, { repo, log });
+        pageRows = await readSecurityFeatures(session, {
+          repo,
+          log,
+          refresh: fresh || refresh,
+        });
+        refresh = false;
         pageError = null;
       } catch (error) {
         pageError = error;
@@ -102,10 +113,14 @@ function createSecurityReaders({
    * @param {Object} feature - Feature definition
    * @returns {Promise<{id: string, label: string, state: string, source: string, reason?: string}>} Status
    */
-  async function readFeature(feature) {
-    const fromApi = await readFeatureThroughApi(rest, { repo, feature });
+  async function readFeature(feature, { metadata, apiOnly = false } = {}) {
+    const fromApi = await readFeatureThroughApi(rest, {
+      repo,
+      feature,
+      metadata,
+    });
 
-    if (fromApi.state !== 'unknown') {
+    if (apiOnly || fromApi.state !== 'unknown') {
       return {
         id: feature.id,
         label: feature.label,
@@ -115,11 +130,24 @@ function createSecurityReaders({
     }
 
     log.debug(`API cannot read ${feature.id} of ${slug}: ${fromApi.reason}`);
-    const fromPage = await readThroughPage(feature);
+    let fromPage;
+    try {
+      fromPage = await readThroughPage(feature);
+    } catch (error) {
+      if (!fromApi.probe) {
+        throw error;
+      }
+      fromPage = { state: 'unknown', reason: error.message };
+    }
 
     return {
       id: feature.id,
       label: feature.label,
+      ...(fromApi.probe && {
+        probe: fromApi.probe,
+        httpStatus: fromApi.httpStatus,
+        probeReason: fromApi.reason,
+      }),
       ...fromPage,
       source: fromPage.state === 'unknown' ? 'none' : 'page',
     };
@@ -151,7 +179,7 @@ function createSecurityReaders({
     return {
       checked: accepted || sawConclusiveRead,
       verified: accepted,
-      state: value.state,
+      ...value,
     };
   }
 
@@ -193,6 +221,7 @@ function createSecurityReaders({
      * @returns {void}
      */
     forgetPage() {
+      refresh ||= Boolean(pageRows);
       pageRows = null;
       pageError = null;
     },
@@ -240,6 +269,7 @@ export function createSecurityGateway({
       });
 
       if (attempt.written) {
+        readers.forgetPage();
         return { by: 'api', reported: null };
       }
 
@@ -262,49 +292,25 @@ export function createSecurityGateway({
 
   return {
     readFeature: readers.readFeature,
+    readStatus: (feature, options) =>
+      readFeatureStatus(readers, feature, options),
+    reset: readers.forgetPage,
+    async toolStatus() {
+      try {
+        await readers.readPage();
+        return await toolStatus(await getSession(), repo);
+      } catch (error) {
+        log.debug(`Tool status unavailable: ${error.message}`);
+        return [];
+      }
+    },
 
     /**
      * Read the state of every feature.
      * @returns {Promise<Array<Object>>} One status per feature
      */
-    async readAll() {
-      const metadata = await rest.send(repoPath(repo));
-      const visibility =
-        metadata.body?.visibility ??
-        (metadata.body?.private === false ? 'public' : 'unknown');
-      const statuses = [];
-      for (const feature of SECURITY_FEATURES) {
-        const status = await readFeatureStatus(readers, feature);
-        const defaultState = securityDefault(feature, visibility);
-        statuses.push({
-          ...status,
-          defaultState,
-          visibility,
-          differsFromDefault:
-            status.state === 'unknown' || defaultState === 'unknown'
-              ? null
-              : status.state !== defaultState,
-        });
-      }
-      try {
-        const rows = await readers.readPage();
-        for (const row of Object.values(rows)) {
-          if (SECURITY_FEATURES.some((feature) => feature.id === row.id)) {
-            continue;
-          }
-          statuses.push({
-            ...row,
-            source: 'page',
-            visibility,
-            defaultState: 'unknown',
-            differsFromDefault: null,
-          });
-        }
-      } catch (error) {
-        log.debug(`Page inventory incomplete: ${error.message}`);
-      }
-      return statuses;
-    },
+    readAll: (snapshot) =>
+      readInventory({ readers, rest, repo, log, snapshot }),
 
     /**
      * Turn one feature on or off, and prove afterwards that it is.
@@ -315,31 +321,22 @@ export function createSecurityGateway({
      */
     async setFeature({ feature, enabled }) {
       if (enabled && feature.id === 'code-scanning-default-setup') {
-        const workflows = await workflowFiles(rest, repo);
-        const advanced = workflows
-          .flatMap(({ file, source }) =>
-            workflowRequirements({
-              path: `.github/workflows/${file}`,
-              content: source,
-            })
-          )
-          .find((entry) => entry.setting === 'code-scanning-default-setup');
-        if (advanced) {
-          throw new CliError(
-            `Refusing default setup: ${advanced.evidence.file}:${advanced.evidence.line} uses advanced code scanning. Default setup blocks advanced CodeQL uploads. Disable the advanced workflow first.`
-          );
-        }
+        await rejectAdvancedWorkflow(rest, repo);
       }
       const wanted = stateName(enabled);
       const before = await readers.readFeature(feature);
 
       if (before.state === wanted) {
+        if (before.warning) {
+          throw new CliError(before.warning);
+        }
         return {
           feature: feature.id,
           state: wanted,
           changed: false,
           changedBy: null,
           verifiedBy: before.source,
+          ...toggleDetails(before),
         };
       }
 
@@ -349,12 +346,16 @@ export function createSecurityGateway({
       const check = await readers.verifyThroughApi(feature, enabled);
 
       if (check.verified) {
+        if (check.warning) {
+          throw new CliError(check.warning);
+        }
         return {
           feature: feature.id,
           state: wanted,
           changed: true,
           changedBy: performed.by,
           verifiedBy: 'api',
+          ...toggleDetails(check),
         };
       }
 
@@ -387,10 +388,10 @@ export function createSecurityGateway({
   };
 }
 
-async function readFeatureStatus(readers, feature) {
+async function readFeatureStatus(readers, feature, options) {
   let status;
   try {
-    status = await readers.readFeature(feature);
+    status = await readers.readFeature(feature, options);
   } catch (error) {
     status = {
       id: feature.id,
@@ -401,4 +402,65 @@ async function readFeatureStatus(readers, feature) {
     };
   }
   return status;
+}
+
+function toggleDetails({ enabled, paused }) {
+  return typeof enabled === 'boolean' ? { enabled, paused } : {};
+}
+
+async function rejectAdvancedWorkflow(rest, repo) {
+  const workflows = await workflowFiles(rest, repo);
+  const advanced = workflows
+    .flatMap(({ file, source }) =>
+      workflowRequirements({
+        path: `.github/workflows/${file}`,
+        content: source,
+      })
+    )
+    .find((entry) => entry.setting === 'code-scanning-default-setup');
+  if (advanced) {
+    throw new CliError(
+      `Refusing default setup: ${advanced.evidence.file}:${advanced.evidence.line} uses advanced code scanning. Default setup blocks advanced CodeQL uploads. Disable the advanced workflow first.`
+    );
+  }
+}
+
+async function readInventory({ readers, rest, repo, log, snapshot }) {
+  readers.forgetPage();
+  const metadata = snapshot ?? (await rest.send(repoPath(repo)));
+  const visibility =
+    metadata.body?.visibility ??
+    (metadata.body?.private === false ? 'public' : 'unknown');
+  const statuses = [];
+  for (const feature of SECURITY_FEATURES) {
+    const status = await readFeatureStatus(readers, feature, { metadata });
+    const defaultState = securityDefault(feature, visibility);
+    statuses.push({
+      ...status,
+      defaultState,
+      visibility,
+      differsFromDefault:
+        status.state === 'unknown' || defaultState === 'unknown'
+          ? null
+          : status.state !== defaultState,
+    });
+  }
+  try {
+    const rows = await readers.readPage();
+    for (const row of Object.values(rows)) {
+      if (SECURITY_FEATURES.some((feature) => feature.id === row.id)) {
+        continue;
+      }
+      statuses.push({
+        ...row,
+        source: 'page',
+        visibility,
+        defaultState: 'unknown',
+        differsFromDefault: null,
+      });
+    }
+  } catch (error) {
+    log.debug(`Page inventory incomplete: ${error.message}`);
+  }
+  return statuses;
 }

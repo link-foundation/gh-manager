@@ -241,6 +241,7 @@ export async function runCli(
       ? [domain.defaultVerb, ...rest]
       : rest;
     const verb = requireVerb(domain, verbName);
+    checkProfile(flags, domain, verbName);
     const selection = await select({
       domain,
       verbName,
@@ -281,5 +282,21 @@ export async function runCli(
     }
 
     return exitCodeForError(error);
+  }
+}
+
+function checkProfile(flags, domain, verbName) {
+  if (
+    flags.prmProfile &&
+    !(
+      domain.name === 'security' ||
+      domain.name === 'doctor' ||
+      (domain.name === 'repo' && verbName === 'status')
+    )
+  ) {
+    throw new CliError(
+      '--prm-profile is for security, doctor or repo status.',
+      EXIT_CODES.USAGE
+    );
   }
 }

@@ -31,15 +31,28 @@ async function readToggle(rest, { repo, feature }) {
   }
 
   if (response.status === 404) {
-    return known(false);
+    return feature.id === 'vulnerability-alerts'
+      ? known(false)
+      : unknown('unavailable');
   }
 
   if (response.ok) {
     // `automated-security-fixes` answers 200 with `{enabled, paused}` rather
     // than carrying the answer in the status.
-    return typeof response.body?.enabled === 'boolean'
-      ? known(response.body.enabled)
-      : unknown('unreadable-body');
+    const { enabled, paused } = response.body ?? {};
+    if (typeof enabled !== 'boolean') {
+      return unknown('unreadable-body');
+    }
+    return {
+      ...known(enabled),
+      enabled,
+      ...(typeof paused === 'boolean' && { paused }),
+      ...(enabled &&
+        paused === true && {
+          warning:
+            'Dependabot updates are paused. Review Dependabot alerts and recent pull requests, resume updates on GitHub and check again.',
+        }),
+    };
   }
 
   return unknown(`http-${response.status}`);
@@ -49,26 +62,20 @@ async function readToggle(rest, { repo, feature }) {
  * Probe the dependency graph by asking for the SBOM it makes possible.
  *
  * GitHub exposes no endpoint that reports the toggle itself, so the SBOM is
- * the evidence: the endpoint answers with a document while the graph is on,
- * and 404 while it is off.
- * @param {Object} rest - REST client
- * @param {Object} options - Read options
- * @param {{owner: string, name: string}} options.repo - Repository
- * @param {Object} options.feature - Feature definition
- * @returns {Promise<{state: string, reason?: string}>} Read outcome
+ * positive evidence. A missing document may also reflect permissions or lag.
  */
 async function readSbom(rest, { repo, feature }) {
-  const response = await rest.send(`${repoPath(repo)}/${feature.read.path}`);
-
-  if (response.ok) {
-    return known(true);
-  }
-
-  if (response.status === 404) {
-    return known(false);
-  }
-
-  return unknown(`http-${response.status}`);
+  const probe = `${repoPath(repo)}/${feature.read.path}`;
+  const response = await rest.send(probe);
+  const httpStatus = response.status;
+  const reason = [401, 403].includes(httpStatus)
+    ? 'inaccessible'
+    : 'unavailable';
+  return {
+    ...(response.ok && response.body?.sbom ? known(true) : unknown(reason)),
+    probe,
+    httpStatus,
+  };
 }
 
 /**
@@ -79,8 +86,8 @@ async function readSbom(rest, { repo, feature }) {
  * @param {Object} options.feature - Feature definition
  * @returns {Promise<{state: string, reason?: string}>} Read outcome
  */
-async function readAnalysis(rest, { repo, feature }) {
-  const response = await rest.send(repoPath(repo));
+async function readAnalysis(rest, { repo, feature, metadata }) {
+  const response = metadata ?? (await rest.send(repoPath(repo)));
 
   if (!response.ok) {
     return unknown(`http-${response.status}`);
@@ -178,7 +185,7 @@ export function canWriteThroughApi(rest, feature) {
  * @param {Object} options.feature - Feature definition
  * @returns {Promise<{state: string, reason?: string}>} Read outcome
  */
-export async function readFeatureThroughApi(rest, { repo, feature }) {
+export async function readFeatureThroughApi(rest, { repo, feature, metadata }) {
   if (!rest.hasToken) {
     return unknown('no-token');
   }
@@ -190,7 +197,7 @@ export async function readFeatureThroughApi(rest, { repo, feature }) {
   }
 
   try {
-    return await reader(rest, { repo, feature });
+    return await reader(rest, { repo, feature, metadata });
   } catch (error) {
     return unknown(`request-failed: ${error.message}`);
   }

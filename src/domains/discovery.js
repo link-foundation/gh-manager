@@ -1,4 +1,5 @@
 import { CliError, EXIT_CODES } from '../exit-codes.js';
+import { status } from './security.js';
 import { createRepoManager } from '../github/repos.js';
 import { createRunManager } from '../github/runs.js';
 
@@ -35,6 +36,7 @@ async function repositoryInventory(context, operation) {
 }
 
 const repoVerbs = {
+  status: (context) => status(context),
   issues: (context) => repositoryInventory(context, 'issues'),
   list: (context) => repositoryInventory(context, 'list'),
   async files(context) {
@@ -129,6 +131,7 @@ export const repoDomain = {
   name: 'repo',
   summary: 'Discover repositories, open issues and files through GitHub APIs',
   usage: [
+    'gh-manager repo status owner/repo [--json]',
     'gh-manager repo list --org <org> | --user <login> [--include-archived] [--include-forks] --json',
     'gh-manager repo issues --user <login> | --org <org> [--no-include-archived] [--no-include-forks] --json',
     'gh-manager repo files owner/repo --match <glob>... [--content] [--branch <ref>]',

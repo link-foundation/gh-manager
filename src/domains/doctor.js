@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { CliError, EXIT_CODES } from '../exit-codes.js';
+import { printDiagnostics } from '../security/diagnostics.js';
+import { printSecurity } from './security.js';
 import { createDoctor } from '../doctor/manager.js';
 import { isScopedDocument } from '../protection/scoped.js';
 import { printJson } from './targets.js';
@@ -102,6 +104,10 @@ export const doctorDomain = {
 function printReport(context, result) {
   for (const entry of result.repositories) {
     context.log.info(entry.repository);
+    if (entry.advanced) {
+      printSecurity(context.log, entry);
+    }
+    printDiagnostics(context.log, entry);
     printFindings(context, entry);
     printSecrets(context, entry);
     for (const warning of entry.branchRules?.warnings ?? []) {

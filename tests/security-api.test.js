@@ -76,7 +76,11 @@ describe('readFeatureThroughApi', () => {
       fixes
     );
 
-    expect(outcome).toEqual({ state: 'disabled' });
+    expect(outcome).toEqual({
+      state: 'disabled',
+      enabled: false,
+      paused: false,
+    });
   });
 
   it('treats an SBOM as proof that the dependency graph is on', async () => {
@@ -90,7 +94,11 @@ describe('readFeatureThroughApi', () => {
       graph
     );
 
-    expect(outcome).toEqual({ state: 'enabled' });
+    expect(outcome).toEqual({
+      state: 'enabled',
+      probe: `${base}/dependency-graph/sbom`,
+      httpStatus: 200,
+    });
   });
 
   it('reads secret scanning out of security_and_analysis', async () => {
