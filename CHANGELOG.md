@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1
+
+### Patch Changes
+
+- 3cec53f: Validate live PRM browser sessions, discover profile-bound fixed ports and retry stale attachment once using an owned background tab.
+
 ## 3.4.0
 
 ### Minor Changes
