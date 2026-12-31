@@ -21,6 +21,8 @@ function registry(github, existing) {
   const tabs = existing ? [page] : [];
   const context = {
     pages: () => tabs,
+    on: () => {},
+    off: () => {},
     newCDPSession: () => ({
       send: () => ({ targetInfo: { targetId: 'owned' } }),
       detach: () => {},

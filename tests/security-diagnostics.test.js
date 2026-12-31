@@ -43,7 +43,7 @@ async function scan({
   const [report] = await diagnostics({
     repo: { owner: 'demo', name: 'repo' },
     branch: 'main',
-    advanced: true,
+    advanced: new Set([path]),
     rest: { request: () => Promise.resolve(analyses) },
     settings: {
       toolStatus: () => [{ workflow: path, status: 'Workflow runs failing' }],
@@ -106,4 +106,38 @@ describe('CodeQL workflow evidence', () => {
     ).toBe('scripts/check.sh');
     expect(github.writes()).toEqual([]);
   });
+});
+
+it('fetches one same-repository tool status page for duplicate configuration links', async () => {
+  const { toolStatus } = await import('../src/browser/tool-status.js');
+  const { DOMParser } = await import('linkedom');
+  const { createFakeSession } = await import('./fixtures/fake-browser.js');
+  const url = 'https://github.com/demo/repo/settings/security_analysis';
+  const tool = '/demo/repo/security/code-scanning/tools/CodeQL/status';
+  const session = createFakeSession({
+    start: url,
+    routes: {
+      [url]: `<a href="${tool}#1"></a><a href="${tool}#2"></a><a href="https://example.org${tool}"></a>`,
+    },
+  });
+  const original = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.DOMParser = DOMParser;
+    globalThis.fetch = (href) => {
+      calls.push(href);
+      return Promise.resolve({
+        ok: true,
+        text: () =>
+          '<html><body><li>Workflow runs failing <a href="/demo/repo/actions/workflows/security.yml">security.yml</a></li></body></html>',
+      });
+    };
+    const result = await toolStatus(session, { owner: 'demo', name: 'repo' });
+    expect(calls).toEqual([`https://github.com${tool}`]);
+    expect(result[0].workflow).toBe(path);
+    expect(result[0].status).toBe('Workflow runs failing');
+  } finally {
+    globalThis.fetch = original;
+    delete globalThis.DOMParser;
+  }
 });

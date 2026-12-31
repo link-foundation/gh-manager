@@ -6,6 +6,7 @@ import type {
   RulesetDriftResult,
   ScopedRulesetDocument,
   SecurityResult,
+  SecurityStatus,
   WorkflowStep,
 } from '../index.d.ts';
 
@@ -88,7 +89,67 @@ export interface DoctorFinding {
   error?: string;
   result?: SecurityResult | PagesStatus;
 }
+export interface SecurityJob {
+  id: number;
+  name: string;
+  url: string;
+  attempt?: number;
+  conclusion: string | null;
+  codeql: boolean;
+  prerequisite?: string;
+  remedy?: string;
+  command?: string;
+  uploadRejected?: boolean;
+}
+export interface SecurityAnalysis {
+  analysisKey: string;
+  category: string;
+  sha: string;
+  error: string;
+  warning: string;
+  createdAt: string;
+}
 export interface DoctorRepository {
+  advanced?: {
+    ready: boolean;
+    warnings: string[];
+    settings: Array<
+      SecurityStatus & {
+        condition:
+          | 'unsupported'
+          | 'organization-managed'
+          | 'inaccessible'
+          | 'pending'
+          | 'disabled'
+          | 'enabled'
+          | 'paused';
+        requires?: string;
+      }
+    >;
+  };
+  diagnostics?: Array<{
+    workflow: string;
+    runId: number;
+    url: string;
+    branch: string;
+    sha: string;
+    attempt: number;
+    conclusion: string | null;
+    jobs: SecurityJob[];
+    blockers: SecurityJob[];
+    codeql?: {
+      diagnosis: string;
+      current: SecurityAnalysis[];
+      history: SecurityAnalysis[];
+      historicalBanner: boolean;
+      toolStatus: Array<{
+        url: string;
+        status: string;
+        workflow?: string;
+        runId?: number;
+      }>;
+    };
+  }>;
   repository: string;
   actionsSecrets?: DoctorSecretCheck[];
   findings: Array<DoctorFinding | BranchRulesFinding>;

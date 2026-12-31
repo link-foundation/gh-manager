@@ -31,7 +31,9 @@ async function readToggle(rest, { repo, feature }) {
   }
 
   if (response.status === 404) {
-    return known(false);
+    return feature.id === 'vulnerability-alerts'
+      ? known(false)
+      : unknown('unavailable');
   }
 
   if (response.ok) {

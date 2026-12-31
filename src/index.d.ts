@@ -183,6 +183,12 @@ export interface SecurityStatus {
   /** Which half of GitHub answered: 'none' when neither could. */
   source: 'api' | 'page' | 'none';
   locked?: boolean;
+  enabled?: boolean;
+  paused?: boolean;
+  warning?: string;
+  probe?: string;
+  probeReason?: string;
+  httpStatus?: number;
   reason?: string;
   visibility?: string;
   defaultState?: 'enabled' | 'disabled' | 'unknown';
@@ -191,6 +197,8 @@ export interface SecurityStatus {
 
 /** Result of setting one security setting. */
 export interface SecurityResult {
+  enabled?: boolean;
+  paused?: boolean;
   feature: string;
   state: 'enabled' | 'disabled';
   /** False when the setting already had the wanted state. */
@@ -203,7 +211,15 @@ export interface SecurityResult {
 
 /** Reads and writes for the security settings of one repository. */
 export interface SecurityGateway {
-  readFeature: (feature: SecurityFeature) => Promise<SecurityStatus>;
+  readFeature: (
+    feature: SecurityFeature,
+    options?: { apiOnly?: boolean }
+  ) => Promise<SecurityStatus>;
+  readStatus: (
+    feature: SecurityFeature,
+    options?: { apiOnly?: boolean }
+  ) => Promise<SecurityStatus>;
+  reset: () => void;
   readAll: () => Promise<SecurityStatus[]>;
   setFeature: (options: {
     feature: SecurityFeature;

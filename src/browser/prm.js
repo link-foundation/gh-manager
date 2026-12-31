@@ -39,16 +39,7 @@ async function backgroundPage(browser, context, url) {
         await session.detach();
       }
     };
-    // A fast navigation can finish before createTarget returns.
-    for (const page of context.pages()) {
-      if (await matches(page)) {
-        return page;
-      }
-    }
-    return await context.waitForEvent('page', {
-      predicate: matches,
-      timeout: 10000,
-    });
+    return await findTarget(context, matches);
   } catch (error) {
     if (targetId) {
       await client.send('Target.closeTarget', { targetId }).catch(() => {});
@@ -118,5 +109,32 @@ export async function attachPrm({
   } catch (error) {
     await close();
     throw error;
+  }
+}
+
+// Register first so a page arriving during inspection of existing targets
+// cannot fall between the snapshot and the listener.
+async function findTarget(context, matches) {
+  let timer, listener;
+  const pending = new Promise((resolve, reject) => {
+    listener = async (page) => {
+      if (await matches(page).catch(() => false)) {
+        resolve(page);
+      }
+    };
+    context.on('page', listener);
+    timer = setTimeout(
+      () => reject(new CliError('PRM background page unavailable.')),
+      10000
+    );
+  });
+  try {
+    for (const page of context.pages()) {
+      void listener(page);
+    }
+    return await pending;
+  } finally {
+    clearTimeout(timer);
+    context.off('page', listener);
   }
 }

@@ -40,7 +40,10 @@ function describeJob(job, failure, baseline, repo) {
     result.prerequisite = setting;
     result.command = `gh-manager security advanced ${repoSlug(repo)} --enable --yes`;
     result.remedy = 'Enable the confirmed prerequisite and retry this job.';
-  } else if (matches.some((match) => rejection.test(match.text))) {
+  } else if (
+    result.codeql &&
+    matches.some((match) => rejection.test(match.text))
+  ) {
     result.uploadRejected = true;
     result.remedy =
       'Inspect SARIF upload errors, Actions security-events permission and advanced setup conflicts.';
@@ -80,11 +83,22 @@ function diagnosis(jobs, current, history, accessible) {
   if (
     !scans.length ||
     scans.some((job) => job.conclusion !== 'success') ||
-    scans.length > current.length
+    scans.length > current.length ||
+    scans.some((job) => !matchesCategory(job, current))
   ) {
     return 'incomplete-evidence';
   }
   return jobs.some(failed) ? 'sibling-jobs-failed' : 'latest-scan-passed';
+}
+
+function matchesCategory(job, rows) {
+  const language = job.name.match(/CodeQL\s*\(([\w-]+)\)/i)?.[1];
+  if (!language) {
+    return true;
+  }
+  return rows.some(
+    (row) => row.category?.split('language:').at(-1) === language
+  );
 }
 
 async function analysesFor(rest, repo, ref) {
@@ -135,13 +149,18 @@ async function workflowReport({
   failures,
   analyses,
   tools,
+  advanced,
 }) {
   const { run, path } = latest;
   const failure = failures.find((item) => item.runId === run.id);
   const jobs = latest.jobs ?? (await runs.jobs(repo, run.id).catch(() => []));
-  const summaries = jobs.map((job) =>
-    describeJob(job, failure, baseline, repo)
-  );
+  const summaries = jobs
+    .filter(
+      (job) =>
+        (!job.head_sha || job.head_sha === run.head_sha) &&
+        (!job.run_attempt || job.run_attempt <= run.run_attempt)
+    )
+    .map((job) => describeJob(job, failure, baseline, repo));
   const report = {
     workflow: path,
     runId: run.id,
@@ -161,6 +180,7 @@ async function workflowReport({
     (tool) => tool.workflow === path || tool.runId === run.id
   );
   if (
+    advanced.has(path) ||
     rows.length ||
     toolStatus.length ||
     jobs.some(codeql) ||
@@ -171,6 +191,9 @@ async function workflowReport({
       current,
       history,
       toolStatus,
+      historicalBanner:
+        run.conclusion === 'success' &&
+        toolStatus.some((item) => item.status === 'Workflow runs failing'),
     };
   }
   return report;
@@ -190,13 +213,16 @@ export async function diagnostics({
   const relevant = latest.filter(({ run }) => run.head_branch === branch);
   const reports = [];
   const needsScan =
-    advanced || relevant.some((item) => item.jobs?.some(codeql));
+    advanced.size > 0 || relevant.some((item) => item.jobs?.some(codeql));
   const analyses = needsScan
     ? await analysesFor(rest, repo, `refs/heads/${branch}`)
     : [];
   const tools = needsScan ? ((await settings.toolStatus?.()) ?? []) : [];
   for (const item of relevant) {
-    if (item.run.conclusion !== 'failure' && !needsScan) {
+    if (
+      item.run.conclusion !== 'failure' &&
+      !scanWorkflow(item, analyses, tools, advanced)
+    ) {
       continue;
     }
     const report = await workflowReport({
@@ -204,6 +230,7 @@ export async function diagnostics({
       runs,
       baseline,
       latest: item,
+      advanced,
       failures,
       analyses,
       tools,
@@ -228,9 +255,20 @@ export function printDiagnostics(log, entry) {
           report.codeql.diagnosis
         }. Keep advanced setup and analysis history. Check workflow triggers and uploads for stale categories.`
       );
+      if (report.codeql.historicalBanner) {
+        log.info(
+          '    The failing banner is historical. The latest workflow passed.'
+        );
+      }
       for (const row of [...report.codeql.current, ...report.codeql.history]) {
         log.info(
-          `    ${[row.category, row.sha, row.error, row.warning]
+          `    ${[
+            row.sha === report.sha ? 'current' : 'historical',
+            row.category,
+            row.sha,
+            row.error,
+            row.warning,
+          ]
             .filter(Boolean)
             .join(' ')}`
         );
@@ -244,6 +282,7 @@ export function printDiagnostics(log, entry) {
         `    ${[
           job.name,
           job.conclusion,
+          job.attempt && `attempt ${job.attempt}`,
           job.url,
           job.prerequisite,
           job.remedy,
@@ -254,4 +293,12 @@ export function printDiagnostics(log, entry) {
       );
     }
   }
+}
+
+function scanWorkflow({ path, run }, analyses, tools, advanced) {
+  return (
+    advanced.has(path) ||
+    analyses?.some((row) => row.analysisKey?.startsWith(`${path}:`)) ||
+    tools.some((tool) => tool.workflow === path || tool.runId === run.id)
+  );
 }

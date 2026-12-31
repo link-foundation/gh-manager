@@ -106,7 +106,14 @@ export async function repairRepository(
       finding.error = error.message;
     }
   }
-  if (!rerun || entry.errors.length) {
+  if (rerun) {
+    await retryResolvedJobs(entry, { runs, rest });
+  }
+}
+
+export async function retryResolvedJobs(entry, { runs, rest }) {
+  const repo = repositoryTarget(entry.repository);
+  if (entry.errors.length) {
     return;
   }
   const runIds = new Set(

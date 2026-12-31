@@ -6,7 +6,8 @@
  * and lets tests replace the browser, the API, and the confirmation prompt.
  */
 
-import { repoSlug } from '../github/repo.js';
+import { checkPage } from '../browser/security-settings.js';
+import { repoSlug, resolveRepoTargets } from '../github/repo.js';
 import { attachPrm } from '../browser/prm.js';
 import { openBrowserSession } from '../browser/session.js';
 import { ensureAppDir, resolveOwner, resolveSettings } from '../config.js';
@@ -143,7 +144,11 @@ export function createRunContext({
     token,
     getSession,
     apiIdentity,
-    requireSameUser: () => checkSameUser(apiIdentity, getSession),
+    requireSameUser() {
+      return flags.prmProfile
+        ? shared.verify(this)
+        : checkSameUser(apiIdentity, getSession);
+    },
     async recoverOrganizationAuth() {
       if (
         authRefreshAttempted ||
@@ -245,12 +250,7 @@ export function createRunContext({
      * @returns {Promise<void>} Resolves after closing the browser
      */
     async close() {
-      await shared.close();
-      try {
-        await (await sessionPromise)?.close();
-      } catch {
-        log.debug('Session cleanup skipped.');
-      }
+      await shared.close(sessionPromise);
     },
   };
 }
@@ -277,11 +277,18 @@ function securitySessions({ flags, apiIdentity, getSession, deps, log }) {
   }
   return {
     get: securitySession,
-    async close() {
-      for (const pending of shared.values()) {
-        await pending
+    async verify(context) {
+      for (const repo of resolveRepoTargets(context)) {
+        await checkPage(await securitySession(repo), repo);
+      }
+    },
+    async close(sessionPromise) {
+      for (const pending of [sessionPromise, ...shared.values()].filter(
+        Boolean
+      )) {
+        await Promise.resolve(pending)
           .then((session) => session.close())
-          .catch(() => log.debug('PRM session cleanup skipped.'));
+          .catch(() => log.debug('Session cleanup skipped.'));
       }
     },
   };

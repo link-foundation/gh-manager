@@ -165,7 +165,15 @@ export async function inspectRepository(
       failures,
       baseline: entry.advanced,
       settings,
-      advanced,
+      advanced: new Set(
+        requirements
+          .filter(
+            (item) =>
+              item.setting === 'code-scanning-default-setup' &&
+              item.evidence.kind === 'file'
+          )
+          .map((item) => item.evidence.file)
+      ),
     });
   }
   if (baseline) {

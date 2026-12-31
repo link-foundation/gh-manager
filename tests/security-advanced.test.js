@@ -166,3 +166,45 @@ describe('advanced security checks', () => {
     });
   }
 });
+
+it('retries only a verified graph failure when explicitly authorized', async () => {
+  const github = doctorApi({
+    log: 'The dependency graph of acme/one is disabled',
+    otherFailure: true,
+  });
+  const send = github.rest.send;
+  github.rest.send = (path, options) => {
+    if (
+      path.endsWith('automated-security-fixes') ||
+      path.endsWith('private-vulnerability-reporting')
+    ) {
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        body: { enabled: true },
+      });
+    }
+    if (path.endsWith('/sbom') && github.state.features[graph] === 'enabled') {
+      return Promise.resolve({ status: 200, ok: true, body: { sbom: {} } });
+    }
+    return send(path, options);
+  };
+  const command = [
+    'security',
+    'advanced',
+    'acme/one',
+    '--enable',
+    '--yes',
+    '--rerun',
+    '--json',
+  ];
+  const result = await runCommand(command, { github });
+  expect(JSON.parse(result.output)[0].reruns.map((job) => job.jobId)).toEqual([
+    2,
+  ]);
+  const second = await runCommand(command, { github });
+  expect(JSON.parse(second.output)[0].reruns).toEqual([]);
+  expect(
+    github.writes().filter((call) => call.path.endsWith('/rerun')).length
+  ).toBe(1);
+});

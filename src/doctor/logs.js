@@ -2,8 +2,13 @@
 export const LOG_RULES = [
   {
     pattern:
-      /dependency graph (?:is |has been )?(?:disabled|not enabled)|dependency review is not supported on this repository/i,
+      /dependency graph (?:of [\w.-]+\/[\w.-]+ )?(?:is |has been )?(?:disabled|not enabled)|dependency review is not supported on this repository/i,
     setting: 'dependency-graph',
+    required: 'enabled',
+  },
+  {
+    pattern: /dependabot alerts (?:are |have been )?(?:disabled|not enabled)/i,
+    setting: 'vulnerability-alerts',
     required: 'enabled',
   },
   {

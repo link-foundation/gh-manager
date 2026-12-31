@@ -12,6 +12,9 @@
 import { CliError, EXIT_CODES, exitCodeForError } from '../exit-codes.js';
 import { repoSlug, resolveRepoTargets } from '../github/repo.js';
 import { repoPath } from '../github/rest.js';
+import { retryResolvedJobs } from '../doctor/repair.js';
+import { logRequirements } from '../doctor/logs.js';
+import { isWorkflowFile } from '../doctor/workflows.js';
 import { inspectRepository } from '../doctor/inspect.js';
 import { createRepoManager } from '../github/repos.js';
 import { createRunManager } from '../github/runs.js';
@@ -127,10 +130,18 @@ async function readReport(context, repo, feature, preset, apply) {
         `Cannot verify repository applicability, HTTP ${metadata.status}`
       );
     }
-    return {
+    const entry = {
       repository,
       advanced: await advanced(gateway, metadata.body, { apply }),
     };
+    if (apply && context.flags.rerun) {
+      try {
+        await retryAdvanced(context, repo, entry, metadata.body.default_branch);
+      } catch (error) {
+        entry.errors = [{ error: error.message }];
+      }
+    }
+    return entry;
   }
   const features = await gateway.readAll(metadata);
   const entry = {
@@ -147,28 +158,14 @@ async function readReport(context, repo, feature, preset, apply) {
 export async function status(context, preset = false) {
   const repos = resolveRepoTargets(context);
   const { flags } = context;
-  const feature = flags.feature ? findSecurityFeature(flags.feature) : null;
-  if (preset && (flags.disable || feature)) {
-    throw new CliError(
-      'Use security advanced with no switches to preview or --enable to apply.',
-      EXIT_CODES.USAGE
-    );
-  }
-  const apply = preset && flags.enable && !flags.dryRun;
-  if (apply) {
-    await confirmPlan(context, {
-      title: 'Enable the five advanced security settings',
-      items: repos.map(repoSlug),
-      always: true,
-    });
-  }
+  const { feature, apply } = await planSecurity(context, preset, repos);
   const report = [];
   let code = EXIT_CODES.SUCCESS;
   for (const repo of repos) {
     try {
       const entry = await readReport(context, repo, feature, preset, apply);
       report.push(entry);
-      if (apply && !entry.advanced.ready) {
+      if (apply && (!entry.advanced.ready || entry.errors?.length)) {
         code = EXIT_CODES.FAILURE;
       }
     } catch (error) {
@@ -183,6 +180,7 @@ export async function status(context, preset = false) {
       context.log.info(entry.repository);
       printSecurity(context.log, entry);
       printDiagnostics(context.log, entry);
+      printRetries(context.log, entry);
     }
   }
   return code;
@@ -251,7 +249,7 @@ export const securityDomain = {
   summary: "Read and set a repository's code security settings",
   usage: [
     'gh-manager security status <owner>/<repo> [--feature <id>] [--json] [--prm-profile <directory>]',
-    'gh-manager security advanced <owner>/<repo> [--enable --yes] [--dry-run] [--json]',
+    'gh-manager security advanced <owner>/<repo> [--enable --yes] [--rerun] [--dry-run] [--json]',
     'gh-manager security dependency-graph <owner>/<repo> --enable',
     'gh-manager security vulnerability-alerts <owner>/<repo> --enable --yes',
     'gh-manager security secret-scanning <owner>/<repo> --disable',
@@ -314,4 +312,63 @@ async function addDiagnostics(context, repo, snapshot, entry) {
   });
   entry.diagnostics = result.diagnostics;
   entry.errors = result.errors;
+}
+
+function printRetries(log, entry) {
+  for (const retry of entry.reruns ?? []) {
+    log.info(`Run ${retry.runId} ${retry.job ?? ''} ${retry.status}`);
+  }
+  for (const issue of entry.errors ?? []) {
+    log.warn(issue.error ?? issue.reason);
+  }
+}
+
+async function retryAdvanced({ rest, log }, repo, entry, branch) {
+  const changed = entry.advanced.settings.filter(
+    (row) => row.result?.changed && row.condition === 'enabled'
+  );
+  entry.reruns = [];
+  entry.errors = [];
+  if (!changed.length) {
+    return;
+  }
+  const runs = createRunManager({ rest, log });
+  const failures = await runs.failuresForRepository(repo, {
+    branch,
+    includeWorkflow: isWorkflowFile,
+  });
+  const requirements = failures.flatMap(logRequirements);
+  entry.errors = failures
+    .filter((item) => item.status === 'unknown')
+    .map(({ runId, reason }) => ({ runId, reason }));
+  const findings = changed.map((row) => ({
+    result: row.result,
+    resolved: true,
+    evidence: requirements
+      .filter((item) => item.setting === row.id)
+      .map((item) => item.evidence),
+  }));
+  await retryResolvedJobs({ ...entry, findings }, { runs, rest });
+}
+
+async function planSecurity(context, preset, repos) {
+  const { flags } = context;
+  const feature = flags.feature ? findSecurityFeature(flags.feature) : null;
+  if (preset && (flags.disable || feature)) {
+    throw new CliError(
+      'Use security advanced with no switches to preview or --enable to apply.',
+      EXIT_CODES.USAGE
+    );
+  }
+  const apply = preset && flags.enable && !flags.dryRun;
+  if (apply) {
+    await confirmPlan(context, {
+      title: flags.rerun
+        ? 'Enable the five settings and retry affected failed jobs'
+        : 'Enable the five advanced security settings',
+      items: repos.map(repoSlug),
+      always: true,
+    });
+  }
+  return { feature, apply };
 }

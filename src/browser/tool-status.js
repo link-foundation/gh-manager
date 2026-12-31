@@ -13,7 +13,10 @@ export async function toolStatus(session, repo) {
       const links = new Set();
       const results = [];
       for (const anchor of document.querySelectorAll('a[href]')) {
-        const url = new globalThis.URL(anchor.href, document.baseURI);
+        const url = new globalThis.URL(
+          anchor.getAttribute('href'),
+          'https://github.com'
+        );
         if (
           url.origin === 'https://github.com' &&
           url.pathname.startsWith(`/${slug}/security/code-scanning/`) &&
@@ -37,9 +40,19 @@ export async function toolStatus(session, repo) {
         );
         parseLinks(page, url);
       }
+      function workflowName(path) {
+        return path && !path.includes('/') ? `.github/workflows/${path}` : path;
+      }
       function parseLinks(page, url) {
         for (const anchor of page.querySelectorAll('a[href]')) {
-          const href = anchor.getAttribute('href');
+          const link = new globalThis.URL(anchor.getAttribute('href'), url);
+          if (
+            link.origin !== 'https://github.com' ||
+            !link.pathname.startsWith(`/${slug}/`)
+          ) {
+            continue;
+          }
+          const href = link.pathname;
           const path =
             href.match(/\.github\/workflows\/[\w.-]+\.ya?ml/)?.[0] ??
             anchor.textContent.trim().match(/^[\w.-]+\.ya?ml$/)?.[0];
@@ -52,9 +65,8 @@ export async function toolStatus(session, repo) {
             page.body.textContent;
           results.push({
             url,
-            workflow:
-              path && !path.includes('/') ? `.github/workflows/${path}` : path,
-            runId: runId || undefined,
+            workflow: workflowName(path),
+            runId: Number.isSafeInteger(runId) ? runId : undefined,
             status: /workflow runs failing/i.test(text)
               ? 'Workflow runs failing'
               : 'unknown',
