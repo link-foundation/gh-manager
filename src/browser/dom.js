@@ -500,6 +500,7 @@ export function confirmationPhrase(dialogText) {
  * @param {Object} options - Inspection options
  * @param {Array<{id: string, headings: string[]}>} options.features - Features to look for
  * @param {{enable: string[], disable: string[]}} options.controls - Lowercase control labels
+ * @param {string} [options.focus] - Inspect only this feature after checking row boundaries
  * @param {string[]} options.lockPhrases - Wording that means a policy owns the toggle
  * @param {{feature: string, action: string}|null} [options.mark] - Control to mark
  * @returns {Promise<{rows: Array<Object>, marked: Object|null}>} Row states and marking result
