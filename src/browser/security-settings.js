@@ -142,7 +142,7 @@ export async function readSecurityFeatures(
  * @param {Object} options.feature - Feature definition
  * @param {boolean} options.enabled - Desired state
  * @param {Object} options.log - Logger
- * @returns {Promise<{changed: boolean, reported: string|null}>} Outcome
+ * @returns {Promise<{changed: boolean, reported: string|null, reconciled?: boolean}>} Outcome
  */
 export async function setSecurityFeature(
   session,
@@ -186,14 +186,59 @@ export async function setSecurityFeature(
   }
 
   await checkPage(session, repo);
-  await clickMarked(session, { label });
+  const { timedOut } = await clickMarked(session, {
+    label,
+    reconcileTimeout: true,
+  });
+  if (timedOut) {
+    log.debug(
+      `Click timed out for ${feature.id}. Checking the same tab without retrying.`
+    );
+    await checkPage(session, repo);
+  }
 
-  const { value } = await pollFor(session, {
+  const { value, accepted } = await pollFor(session, {
     read: async () => (await inspect(session, null, feature)).rows[feature.id],
-    accept: (current) => current.state === stateName(enabled),
+    accept: (current) => current?.found && current.state === stateName(enabled),
     timeout: settleTimeout,
   });
 
   await checkPage(session, repo);
-  return { changed: true, reported: value.found ? value.state : null };
+  if (!timedOut) {
+    return { changed: true, reported: value?.found ? value.state : null };
+  }
+  return reconcileTimeout(session, {
+    repo,
+    log,
+    feature,
+    enabled,
+    label,
+    confirmed: accepted ? value : null,
+  });
+}
+
+async function reconcileTimeout(
+  session,
+  { repo, log, feature, enabled, label, confirmed }
+) {
+  // A late dispatch may have committed without updating the current DOM.
+  let current = confirmed;
+  if (!current) {
+    const rows = await readSecurityFeatures(session, {
+      repo,
+      log,
+      feature,
+      refresh: true,
+    });
+    current = rows[feature.id];
+  }
+  const reported = current?.found ? current.state : 'unknown';
+  if (reported !== stateName(enabled)) {
+    await failWithArtifacts(session, {
+      label,
+      exitCode: EXIT_CODES.VERIFICATION_FAILED,
+      message: `Click timed out for ${label}. The settings page reports ${reported}. No second click was attempted.`,
+    });
+  }
+  return { changed: false, reconciled: true, reported };
 }

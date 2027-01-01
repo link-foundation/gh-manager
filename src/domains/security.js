@@ -231,9 +231,11 @@ async function setFeature(context, feature) {
     label: repoSlug,
     run: (repo) => context.security(repo).setFeature({ feature, enabled }),
     describe: (repo, result) =>
-      result.changed
-        ? `${repoSlug(repo)}: "${feature.label}" is now ${result.state}, set through the ${result.changedBy} and verified through the ${result.verifiedBy}.`
-        : `${repoSlug(repo)}: "${feature.label}" was already ${result.state}.`,
+      result.reconciled
+        ? `${repoSlug(repo)}: "${feature.label}" confirmed ${result.state} through the ${result.verifiedBy} after a click timeout. Change attribution is unknown.`
+        : result.changed
+          ? `${repoSlug(repo)}: "${feature.label}" is now ${result.state}, set through the ${result.changedBy} and verified through the ${result.verifiedBy}.`
+          : `${repoSlug(repo)}: "${feature.label}" was already ${result.state}.`,
   });
 }
 

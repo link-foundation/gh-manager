@@ -239,3 +239,33 @@ describe('focused PRM status', () => {
     });
   }
 });
+
+it('confirms a late grouped update in one background tab without attributing the change', async () => {
+  const github = securityGitHub();
+  const shared = registry(github, true);
+  const click = shared.session.commander.click;
+  shared.session.commander.click = async (options) => {
+    await click(options);
+    return { status: 'timed_out', clicked: false };
+  };
+  const result = await invoke(github, shared, [
+    grouped,
+    slug,
+    '--enable',
+    '--yes',
+    '--json',
+  ]);
+  expect(result.code).toBe(0);
+  const [row] = JSON.parse(result.output);
+  expect(row.state).toBe('enabled');
+  expect(row.changed).toBe(false);
+  expect(row.changedBy).toBe(null);
+  expect(row.reconciled).toBe(true);
+  expect(row.verifiedBy).toBe('page');
+  expect(shared.session.clicks.length).toBe(1);
+  expect(shared.events).toEqual([
+    { method: 'Target.createTarget', options: { url, background: true } },
+    'close owned',
+    'detach',
+  ]);
+});

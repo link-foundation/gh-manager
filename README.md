@@ -513,6 +513,12 @@ verified API user. A page reading retains the probe, HTTP status and
 `command` for review. Status never executes it. Add `--api-only` with
 `--feature` to suppress all browser access, even with a profile.
 
+After a click timeout, security setters recheck the switch in the same tab.
+If the requested state is confirmed, JSON includes `reconciled: true`,
+`changed: false` and `changedBy: null`. The state and `verifiedBy` describe
+what was observed. The tool cannot tell who changed it and never repeats
+the click during recovery.
+
 `security advanced` previews private vulnerability reporting on public repositories,
 Dependabot alerts, security updates, the dependency graph and grouped security
 updates. It leaves paid options, code scanning and all other controls alone.
