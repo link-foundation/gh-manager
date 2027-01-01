@@ -99,3 +99,90 @@ describe('GitHub security toggle buttons', () => {
     expect(state.clicks).toEqual([]);
   });
 });
+
+describe('ambiguous security clicks', () => {
+  const reason = 'click budget expired before the click could be dispatched';
+  for (const enabled of [true, false]) {
+    it(`reconciles a timeout while setting enabled=${enabled} without replay`, async () => {
+      const { session, state } = switchPage({ enabled: !enabled });
+      const click = session.commander.click;
+      session.commander.click = async (options) => {
+        await click(options);
+        if (!enabled) {
+          throw Object.assign(new Error('Deadline exceeded'), {
+            name: 'TimeoutError',
+          });
+        }
+        return { clicked: false, reason };
+      };
+      const result = await setSecurityFeature(session, {
+        repo,
+        feature: graph,
+        enabled,
+        log,
+        settleTimeout: 0,
+      });
+      expect(result).toEqual({
+        changed: false,
+        reconciled: true,
+        reported: enabled ? 'enabled' : 'disabled',
+      });
+      expect(state.clicks.length).toBe(1);
+    });
+  }
+  it('refreshes the same owned page when the DOM stays stale', async () => {
+    const { session } = switchPage();
+    session.shared = true;
+    session.expectedLogin = 'acme';
+    const url = repoSecuritySettingsUrl(repo);
+    await session.commander.goto({ url });
+    let attempts = 0;
+    session.commander.click = () => {
+      attempts++;
+      return { clicked: false, reason };
+    };
+    let reloads = 0;
+    session.page = {
+      reload: async () => {
+        reloads++;
+        const fresh = switchPage({ enabled: true }).session;
+        await fresh.commander.goto({ url });
+        session.commander = fresh.commander;
+      },
+    };
+    const result = await setSecurityFeature(session, {
+      repo,
+      feature: graph,
+      enabled: true,
+      log,
+      settleTimeout: 0,
+    });
+    expect(result.reported).toBe('enabled');
+    expect(result.reconciled).toBe(true);
+    expect(reloads).toBe(1);
+    expect(attempts).toBe(1);
+  });
+  it('reports a confirmed opposite state after a fresh read without retrying', async () => {
+    const { session } = switchPage();
+    let attempts = 0;
+    session.commander.click = () => {
+      attempts++;
+      return { status: 'timed_out', clicked: false };
+    };
+    let error;
+    try {
+      await setSecurityFeature(session, {
+        repo,
+        feature: graph,
+        enabled: true,
+        log,
+        settleTimeout: 0,
+      });
+    } catch (failure) {
+      error = failure;
+    }
+    expect(error.message).toContain('disabled');
+    expect(attempts).toBe(1);
+    expect(session.visited.length).toBe(2);
+  });
+});

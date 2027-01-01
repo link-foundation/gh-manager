@@ -137,20 +137,37 @@ export async function clickTarget(
  * Click whatever element is currently marked.
  * @param {Object} session - Browser session
  * @param {Object} options - Click options
+ * @param {boolean} [options.reconcileTimeout] - Caller verifies ambiguous timeouts by reading the target.
  * @param {string} options.label - Label describing the click
  * @param {boolean} [options.waitForNavigation] - Whether the click navigates
- * @returns {Promise<Object>} Click result from browser-commander
+ * @returns {Promise<Object>} Click result or an ambiguous timeout
  */
 export async function clickMarked(
   session,
-  { label, waitForNavigation = false }
+  { label, waitForNavigation = false, reconcileTimeout = false }
 ) {
-  const result = await session.commander.click({
-    selector: MARKED_SELECTOR,
-    waitForNavigation,
-    verify: false,
-  });
-
+  let result;
+  try {
+    result = await dispatchMarked(session, waitForNavigation);
+  } catch (error) {
+    if (
+      !reconcileTimeout ||
+      !(
+        error.name === 'TimeoutError' ||
+        error.code === 'ETIMEDOUT' ||
+        timeoutReason(error.message)
+      )
+    ) {
+      throw error;
+    }
+    return { timedOut: true };
+  }
+  if (
+    reconcileTimeout &&
+    (result.status === 'timed_out' || timeoutReason(result.reason))
+  ) {
+    return { timedOut: true };
+  }
   if (!result.clicked && !result.navigated) {
     await failWithArtifacts(session, {
       label,
@@ -159,6 +176,18 @@ export async function clickMarked(
   }
 
   return result;
+}
+
+function timeoutReason(reason) {
+  return /\b(?:timed?[- _]?out|budget expired)\b/i.test(reason);
+}
+
+function dispatchMarked(session, waitForNavigation) {
+  return session.commander.click({
+    selector: MARKED_SELECTOR,
+    waitForNavigation,
+    verify: false,
+  });
 }
 
 /**

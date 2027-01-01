@@ -100,6 +100,9 @@ export function printSecurity(log, entry) {
         feature.source
       )}${details(feature)}`
     );
+    if (feature.command) {
+      log.info(`  ${feature.command}`);
+    }
     if (feature.reason || feature.error) {
       reasons.add(feature.error ?? feature.reason);
     }
@@ -116,12 +119,15 @@ async function readReport(context, repo, feature, preset, apply) {
   const gateway = context.security(repo);
   const repository = repoSlug(repo);
   if (feature) {
-    return {
-      repository,
-      features: [
-        await gateway.readStatus(feature, { apiOnly: Boolean(feature.read) }),
-      ],
-    };
+    const { apiOnly, prmProfile } = context.flags;
+    const row = await gateway.readStatus(feature, {
+      apiOnly: apiOnly || (Boolean(feature.read) && !prmProfile),
+      focused: true,
+    });
+    if (row.state === 'disabled' && !row.locked && row.source === 'page') {
+      row.command = `gh-manager security ${feature.id} ${repository} --enable`;
+    }
+    return { repository, features: [row] };
   }
   const metadata = await context.rest.send(repoPath(repo));
   if (preset) {
@@ -225,9 +231,11 @@ async function setFeature(context, feature) {
     label: repoSlug,
     run: (repo) => context.security(repo).setFeature({ feature, enabled }),
     describe: (repo, result) =>
-      result.changed
-        ? `${repoSlug(repo)}: "${feature.label}" is now ${result.state}, set through the ${result.changedBy} and verified through the ${result.verifiedBy}.`
-        : `${repoSlug(repo)}: "${feature.label}" was already ${result.state}.`,
+      result.reconciled
+        ? `${repoSlug(repo)}: "${feature.label}" confirmed ${result.state} through the ${result.verifiedBy} after a click timeout. Change attribution is unknown.`
+        : result.changed
+          ? `${repoSlug(repo)}: "${feature.label}" is now ${result.state}, set through the ${result.changedBy} and verified through the ${result.verifiedBy}.`
+          : `${repoSlug(repo)}: "${feature.label}" was already ${result.state}.`,
   });
 }
 
@@ -248,7 +256,7 @@ export const securityDomain = {
   name: 'security',
   summary: "Read and set a repository's code security settings",
   usage: [
-    'gh-manager security status <owner>/<repo> [--feature <id>] [--json] [--prm-profile <directory>]',
+    'gh-manager security status <owner>/<repo> [--feature <id> [--api-only]] [--json] [--prm-profile <directory>]',
     'gh-manager security advanced <owner>/<repo> [--enable --yes] [--rerun] [--dry-run] [--json]',
     'gh-manager security dependency-graph <owner>/<repo> --enable',
     'gh-manager security vulnerability-alerts <owner>/<repo> --enable --yes',

@@ -133,12 +133,7 @@ async function handleHelp({ positionals, flags, domains, stdout }) {
 
 async function select({ domain, verbName, targets, flags, env, home, deps }) {
   const status = domain.name === 'auth' && verbName === 'status';
-  if ((flags.apiOnly && !status) || (flags.apiOnly && flags.sameUser)) {
-    throw new CliError(
-      '--api-only requires auth status without --same-user.',
-      EXIT_CODES.USAGE
-    );
-  }
+  checkApiOnly(flags, domain, verbName, status);
   if (
     (domain.name === 'config' || (domain.name === 'auth' && !status)) &&
     flags.actor === undefined &&
@@ -296,6 +291,17 @@ function checkProfile(flags, domain, verbName) {
   ) {
     throw new CliError(
       '--prm-profile is for security, doctor or repo status.',
+      EXIT_CODES.USAGE
+    );
+  }
+}
+
+function checkApiOnly(flags, domain, verbName, status) {
+  const focused =
+    domain.name === 'security' && verbName === 'status' && flags.feature;
+  if (flags.apiOnly && ((!status && !focused) || flags.sameUser)) {
+    throw new CliError(
+      '--api-only requires auth status or security status --feature without --same-user.',
       EXIT_CODES.USAGE
     );
   }

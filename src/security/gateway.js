@@ -100,8 +100,12 @@ function createSecurityReaders({
    * @param {boolean} [fresh] - Force a new reading
    * @returns {Promise<{state: string, locked?: boolean, reason?: string}>} State
    */
-  async function readThroughPage(feature, fresh = false) {
-    const row = (await readPage(fresh))[feature.id];
+  async function readThroughPage(feature, fresh = false, focused = false) {
+    // A partial reading must never populate the inventory cache.
+    const rows = focused
+      ? await readSecurityFeatures(await getSession(), { repo, log, feature })
+      : await readPage(fresh);
+    const row = rows[feature.id];
 
     return row?.found
       ? { state: row.state, locked: Boolean(row.locked) }
@@ -113,7 +117,10 @@ function createSecurityReaders({
    * @param {Object} feature - Feature definition
    * @returns {Promise<{id: string, label: string, state: string, source: string, reason?: string}>} Status
    */
-  async function readFeature(feature, { metadata, apiOnly = false } = {}) {
+  async function readFeature(
+    feature,
+    { metadata, apiOnly = false, focused = false } = {}
+  ) {
     const fromApi = await readFeatureThroughApi(rest, {
       repo,
       feature,
@@ -132,7 +139,7 @@ function createSecurityReaders({
     log.debug(`API cannot read ${feature.id} of ${slug}: ${fromApi.reason}`);
     let fromPage;
     try {
-      fromPage = await readThroughPage(feature);
+      fromPage = await readThroughPage(feature, false, focused);
     } catch (error) {
       if (!fromApi.probe) {
         throw error;
@@ -258,7 +265,7 @@ export function createSecurityGateway({
    * Perform the change, through the API when it has an endpoint and accepts it.
    * @param {Object} feature - Feature definition
    * @param {boolean} enabled - Wanted state
-   * @returns {Promise<{by: string, reported: string|null}>} What performed it
+   * @returns {Promise<{changed: boolean, changedBy: string|null, reported: string|null, reconciled?: boolean}>} What performed it
    */
   async function write(feature, enabled) {
     if (canWriteThroughApi(rest, feature)) {
@@ -270,7 +277,7 @@ export function createSecurityGateway({
 
       if (attempt.written) {
         readers.forgetPage();
-        return { by: 'api', reported: null };
+        return { changed: true, changedBy: 'api', reported: null };
       }
 
       log.debug(
@@ -279,15 +286,23 @@ export function createSecurityGateway({
     }
 
     const session = await getSession();
-    const { reported } = await setSecurityFeature(session, {
-      repo,
-      feature,
-      enabled,
-      log,
-    });
-
     readers.forgetPage();
-    return { by: 'browser', reported };
+    const { changed, reported, reconciled } = await setSecurityFeature(
+      session,
+      {
+        repo,
+        feature,
+        enabled,
+        log,
+      }
+    );
+
+    return {
+      changed,
+      changedBy: changed ? 'browser' : null,
+      reported,
+      ...(reconciled && { reconciled }),
+    };
   }
 
   return {
@@ -342,7 +357,7 @@ export function createSecurityGateway({
 
       await readers.requirePrerequisite(feature, enabled);
 
-      const performed = await write(feature, enabled);
+      const { reported, ...attribution } = await write(feature, enabled);
       const check = await readers.verifyThroughApi(feature, enabled);
 
       if (check.verified) {
@@ -352,8 +367,7 @@ export function createSecurityGateway({
         return {
           feature: feature.id,
           state: wanted,
-          changed: true,
-          changedBy: performed.by,
+          ...attribution,
           verifiedBy: 'api',
           ...toggleDetails(check),
         };
@@ -367,8 +381,7 @@ export function createSecurityGateway({
       }
 
       const onPage =
-        performed.reported ??
-        (await readers.readThroughPage(feature, true)).state;
+        reported ?? (await readers.readThroughPage(feature, true)).state;
 
       if (onPage !== wanted) {
         throw new CliError(
@@ -380,8 +393,7 @@ export function createSecurityGateway({
       return {
         feature: feature.id,
         state: wanted,
-        changed: true,
-        changedBy: performed.by,
+        ...attribution,
         verifiedBy: 'page',
       };
     },

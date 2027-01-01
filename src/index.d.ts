@@ -188,6 +188,7 @@ export interface SecurityStatus {
   warning?: string;
   probe?: string;
   probeReason?: string;
+  command?: string;
   httpStatus?: number;
   reason?: string;
   visibility?: string;
@@ -201,9 +202,11 @@ export interface SecurityResult {
   paused?: boolean;
   feature: string;
   state: 'enabled' | 'disabled';
-  /** False when the setting already had the wanted state. */
+  /** The desired state was confirmed after an ambiguous click timeout. */
+  reconciled?: boolean;
+  /** True only for a change attributed to this operation. */
   changed: boolean;
-  /** What performed the change, null when nothing had to. */
+  /** What performed the change, null when no change is attributed. */
   changedBy: 'api' | 'browser' | null;
   /** What proved the outcome. */
   verifiedBy: 'api' | 'page' | 'none';
@@ -213,11 +216,11 @@ export interface SecurityResult {
 export interface SecurityGateway {
   readFeature: (
     feature: SecurityFeature,
-    options?: { apiOnly?: boolean }
+    options?: { apiOnly?: boolean; focused?: boolean }
   ) => Promise<SecurityStatus>;
   readStatus: (
     feature: SecurityFeature,
-    options?: { apiOnly?: boolean }
+    options?: { apiOnly?: boolean; focused?: boolean }
   ) => Promise<SecurityStatus>;
   reset: () => void;
   readAll: () => Promise<SecurityStatus[]>;

@@ -500,13 +500,14 @@ export function confirmationPhrase(dialogText) {
  * @param {Object} options - Inspection options
  * @param {Array<{id: string, headings: string[]}>} options.features - Features to look for
  * @param {{enable: string[], disable: string[]}} options.controls - Lowercase control labels
+ * @param {string} [options.focus] - Inspect only this feature after checking row boundaries
  * @param {string[]} options.lockPhrases - Wording that means a policy owns the toggle
  * @param {{feature: string, action: string}|null} [options.mark] - Control to mark
  * @returns {Promise<{rows: Array<Object>, marked: Object|null}>} Row states and marking result
  */
 export async function inspectSecurityRows(
   commander,
-  { features, controls, lockPhrases, mark = null }
+  { features, controls, lockPhrases, mark = null, focus }
 ) {
   const { rows, marked } = await commander.evaluate({
     fn: inspectSecurityDocument,
@@ -529,6 +530,7 @@ export async function inspectSecurityRows(
             'h1, h2, h3, h4, h5, h6, strong, b, summary, label, legend, span, div, p, td, th, a',
         },
         target: mark,
+        focus,
       },
     ],
   });
@@ -743,7 +745,10 @@ function inspectSecurityDocument(args) {
   };
 
   return {
-    rows: wanted.map(inspect),
+    // Keep all headings for grouped-row safety, but inspect only the requested control.
+    rows: wanted
+      .filter((entry) => !args.focus || entry.id === args.focus)
+      .map(inspect),
     marked: target ? markControl() : null,
   };
 }

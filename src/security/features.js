@@ -4,7 +4,7 @@
  * Each entry says three things: what the toggle is called on GitHub's settings
  * page, how the API can be asked whether it is on, and whether the API can
  * turn it on at all. The dependency graph is the reason this domain exists —
- * it has no endpoint in either REST or GraphQL, only the page — and the only
+ * it has no endpoint in either REST or GraphQL, only the page — and the only API
  * evidence that it is on is that `GET /repos/{owner}/{repo}/dependency-graph/sbom`
  * starts answering with an SBOM.
  */

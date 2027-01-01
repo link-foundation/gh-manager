@@ -26,7 +26,7 @@ gh-manager package public box box-dind --org link-foundation
 - **Hybrid strategy**: API reads, browser writes, API re-read to verify
 - **Whatever GitHub left out of its API**: the dependency graph toggle has no
   REST or GraphQL endpoint at all, so the settings page is the only way to set
-  it — and the SBOM endpoint is the only way to prove it is on
+  it. A successful SBOM probe can also confirm it is on
 - **No false "no packages found"**: an empty API listing falls back to
   enumerating the packages the browser can see
 - **Safe bulk operations**: patterns are resolved against the packages that
@@ -505,7 +505,19 @@ Use `--feature` to read one setting. Features with an API reader stay on the
 API even when the answer is inconclusive. A page-only setting uses the browser.
 A successful SBOM supplies positive evidence for the graph. HTTP 403 can mean
 inaccessible and 404 can mean unavailable. Check `probe` and `httpStatus` before
-acting. The full check can confirm a setting independently on the page.
+acting. Focused checks of API-backed features use only the API by default.
+Add `--prm-profile /path/to/profile` to let an inconclusive probe fall back to
+the named switch in an owned background tab. The browser login must match the
+verified API user. A page reading retains the probe, HTTP status and
+`probeReason`. A confirmed, unlocked disabled switch includes the enable
+`command` for review. Status never executes it. Add `--api-only` with
+`--feature` to suppress all browser access, even with a profile.
+
+After a click timeout, security setters recheck the switch in the same tab.
+If the requested state is confirmed, JSON includes `reconciled: true`,
+`changed: false` and `changedBy: null`. The state and `verifiedBy` describe
+what was observed. The tool cannot tell who changed it and never repeats
+the click during recovery.
 
 `security advanced` previews private vulnerability reporting on public repositories,
 Dependabot alerts, security updates, the dependency graph and grouped security
@@ -964,7 +976,7 @@ expects, the failure writes `<label>.png` and `<label>.html` to
   `src/browser/selectors.js` updated; the tests in `tests/browser-*.test.js`
   run against fixture pages and will fail loudly when a driver stops matching.
 - `auth login` cannot run headless, by design.
-- The dependency graph can only be confirmed through the SBOM endpoint, which
+- The API can only confirm the graph through the SBOM endpoint, which
   documents no `ref` parameter: it answers for the default branch, and only
   once GitHub has built the document. A change the SBOM has not caught up with
   is confirmed by re-reading the settings page, and the output says so.
