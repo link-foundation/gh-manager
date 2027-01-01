@@ -133,9 +133,11 @@ async function handleHelp({ positionals, flags, domains, stdout }) {
 
 async function select({ domain, verbName, targets, flags, env, home, deps }) {
   const status = domain.name === 'auth' && verbName === 'status';
-  if ((flags.apiOnly && !status) || (flags.apiOnly && flags.sameUser)) {
+  const focused =
+    domain.name === 'security' && verbName === 'status' && flags.feature;
+  if (flags.apiOnly && ((!status && !focused) || flags.sameUser)) {
     throw new CliError(
-      '--api-only requires auth status without --same-user.',
+      '--api-only requires auth status or security status --feature without --same-user.',
       EXIT_CODES.USAGE
     );
   }

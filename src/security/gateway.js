@@ -100,8 +100,12 @@ function createSecurityReaders({
    * @param {boolean} [fresh] - Force a new reading
    * @returns {Promise<{state: string, locked?: boolean, reason?: string}>} State
    */
-  async function readThroughPage(feature, fresh = false) {
-    const row = (await readPage(fresh))[feature.id];
+  async function readThroughPage(feature, fresh = false, focused = false) {
+    // A partial reading must never populate the inventory cache.
+    const rows = focused
+      ? await readSecurityFeatures(await getSession(), { repo, log, feature })
+      : await readPage(fresh);
+    const row = rows[feature.id];
 
     return row?.found
       ? { state: row.state, locked: Boolean(row.locked) }
@@ -113,7 +117,10 @@ function createSecurityReaders({
    * @param {Object} feature - Feature definition
    * @returns {Promise<{id: string, label: string, state: string, source: string, reason?: string}>} Status
    */
-  async function readFeature(feature, { metadata, apiOnly = false } = {}) {
+  async function readFeature(
+    feature,
+    { metadata, apiOnly = false, focused = false } = {}
+  ) {
     const fromApi = await readFeatureThroughApi(rest, {
       repo,
       feature,
@@ -132,7 +139,7 @@ function createSecurityReaders({
     log.debug(`API cannot read ${feature.id} of ${slug}: ${fromApi.reason}`);
     let fromPage;
     try {
-      fromPage = await readThroughPage(feature);
+      fromPage = await readThroughPage(feature, false, focused);
     } catch (error) {
       if (!fromApi.probe) {
         throw error;

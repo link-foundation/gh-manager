@@ -188,6 +188,7 @@ export interface SecurityStatus {
   warning?: string;
   probe?: string;
   probeReason?: string;
+  command?: string;
   httpStatus?: number;
   reason?: string;
   visibility?: string;
@@ -213,11 +214,11 @@ export interface SecurityResult {
 export interface SecurityGateway {
   readFeature: (
     feature: SecurityFeature,
-    options?: { apiOnly?: boolean }
+    options?: { apiOnly?: boolean; focused?: boolean }
   ) => Promise<SecurityStatus>;
   readStatus: (
     feature: SecurityFeature,
-    options?: { apiOnly?: boolean }
+    options?: { apiOnly?: boolean; focused?: boolean }
   ) => Promise<SecurityStatus>;
   reset: () => void;
   readAll: () => Promise<SecurityStatus[]>;

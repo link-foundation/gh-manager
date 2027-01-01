@@ -506,7 +506,7 @@ export function confirmationPhrase(dialogText) {
  */
 export async function inspectSecurityRows(
   commander,
-  { features, controls, lockPhrases, mark = null }
+  { features, controls, lockPhrases, mark = null, focus }
 ) {
   const { rows, marked } = await commander.evaluate({
     fn: inspectSecurityDocument,
@@ -529,6 +529,7 @@ export async function inspectSecurityRows(
             'h1, h2, h3, h4, h5, h6, strong, b, summary, label, legend, span, div, p, td, th, a',
         },
         target: mark,
+        focus,
       },
     ],
   });
@@ -743,7 +744,10 @@ function inspectSecurityDocument(args) {
   };
 
   return {
-    rows: wanted.map(inspect),
+    // Keep all headings for grouped-row safety, but inspect only the requested control.
+    rows: wanted
+      .filter((entry) => !args.focus || entry.id === args.focus)
+      .map(inspect),
     marked: target ? markControl() : null,
   };
 }

@@ -73,6 +73,7 @@ async function inspect(session, mark, feature) {
     controls: SECURITY_CONTROLS,
     lockPhrases: SECURITY_LOCK_PHRASES,
     mark,
+    focus: feature?.id,
   });
 
   return {
@@ -118,7 +119,7 @@ export async function readSecurityFeatures(
 
   const { rows } = await inspect(session, null, feature);
 
-  if (!Object.values(rows).some((row) => row.found)) {
+  if (!feature && !Object.values(rows).some((row) => row.found)) {
     await failWithArtifacts(session, {
       label: `security settings of ${repo.name}`,
       message: `Could not read the code security settings of ${repoSlug(repo)}: the page shows none of the expected toggles. The account may lack admin rights on the repository, or the page layout changed; selectors live in src/browser/selectors.js.`,

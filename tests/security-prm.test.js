@@ -59,23 +59,20 @@ function registry(github, existing) {
   };
 }
 
-async function invoke(github, shared) {
+const slug = 'link-foundation/gh-manager';
+const focus = ['status', slug, '--feature', 'dependency-graph'];
+async function invoke(
+  github,
+  shared,
+  args = [grouped, slug, '--enable', '--yes']
+) {
+  const output = [];
   const errors = [];
   const code = await runCli(
-    [
-      'security',
-      grouped,
-      'link-foundation/gh-manager',
-      '--enable',
-      '--yes',
-      '--prm-profile',
-      'dedicated',
-      '--actor',
-      'konard',
-    ],
+    ['security', ...args, '--prm-profile', 'dedicated', '--actor', 'konard'],
     {
       env: {},
-      stdout: () => {},
+      stdout: (message) => output.push(message),
       stderr: (message) => errors.push(message),
       deps: {
         resolveToken: () => ({ token: 'test' }),
@@ -91,7 +88,7 @@ async function invoke(github, shared) {
       },
     }
   );
-  return { code, errors: errors.join('\n') };
+  return { code, output: output.join('\n'), errors: errors.join('\n') };
 }
 
 describe('authorized PRM browser', () => {
@@ -173,4 +170,72 @@ describe('authorized PRM browser', () => {
     });
     expect(result.errors).toContain('unavailable');
   });
+});
+
+describe('focused PRM status', () => {
+  for (const status of [403, 404]) {
+    it(`confirms disabled without writing after HTTP ${status}`, async () => {
+      const github = securityGitHub({ apiRead: status !== 403 });
+      const shared = registry(github, true);
+      const result = await invoke(github, shared, [...focus, '--json']);
+      const { features } = JSON.parse(result.output)[0];
+      expect(features.length).toBe(1);
+      const [row] = features;
+      expect(row.source).toBe('page');
+      expect(row.state).toBe('disabled');
+      expect(row.command).toBe(
+        `gh-manager security dependency-graph ${slug} --enable`
+      );
+      expect(row.httpStatus).toBe(status);
+      expect(row.probe).toBe(`/repos/${slug}/dependency-graph/sbom`);
+      expect(row.probeReason).toBe(
+        status === 403 ? 'inaccessible' : 'unavailable'
+      );
+      expect(shared.session.clicks.length).toBe(0);
+      expect(shared.events).toEqual([
+        { method: 'Target.createTarget', options: { url, background: true } },
+        'close owned',
+        'detach',
+      ]);
+    });
+  }
+  it('prints the command and evidence in text output', async () => {
+    const github = securityGitHub();
+    const { output } = await invoke(github, registry(github, true), focus);
+    expect(output).toContain('HTTP 404 unavailable');
+    expect(output).toContain(
+      `gh-manager security dependency-graph ${slug} --enable`
+    );
+  });
+  it('keeps a mismatched account inconclusive', async () => {
+    const github = securityGitHub({ login: 'someone' });
+    const shared = registry(github, true);
+    const result = await invoke(github, shared, [...focus, '--json']);
+    const [row] = JSON.parse(result.output)[0].features;
+    expect(row.state).toBe('unknown');
+    expect(row.reason).toContain('identity');
+    expect(row.httpStatus).toBe(404);
+    expect(row.command).toBe(undefined);
+    expect(shared.events.slice(-2)).toEqual(['close owned', 'detach']);
+  });
+  for (const apiOnly of [true, false]) {
+    it(`skips attachment for apiOnly=${apiOnly} or conclusive SBOM`, async () => {
+      const github = securityGitHub({
+        states: { 'dependency-graph': 'enabled' },
+        sbomReady: !apiOnly,
+      });
+      const shared = registry(github, true);
+      const result = await invoke(github, shared, [
+        ...focus,
+        '--json',
+        ...(apiOnly ? ['--api-only'] : []),
+      ]);
+      expect(result.code).toBe(0);
+      const [row] = JSON.parse(result.output)[0].features;
+      expect(row.source).toBe('api');
+      expect(row.state).toBe(apiOnly ? 'unknown' : 'enabled');
+      expect(row.command).toBe(undefined);
+      expect(shared.events).toEqual([]);
+    });
+  }
 });
