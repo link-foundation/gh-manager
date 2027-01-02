@@ -485,6 +485,17 @@ Pages sources support GitHub Actions or a branch at `/` (the default) or `/docs`
 The manager creates an absent site with POST and updates an existing site with
 PUT, then re-reads the API to verify the requested source. Changes use the same
 confirmation, `--yes`, `--dry-run`, and `--json` behavior as security settings.
+
+A verified source confirms configuration only. For a failed deployment, run
+`gh-manager doctor owner/repo --json` and inspect `diagnostics[].blockers[].pages`
+in the repository report. Full `repo status` and `security status` show the same
+evidence alongside the failing job link. The report checks the current source,
+the run's matching artifacts and expiry, and the deployment step at the run SHA.
+An empty artifact list means no match. A null list means metadata was unavailable.
+A deployment HTTP 404 has several possible causes. A logged version different
+from the commit or a custom script that hashes its build version can warrant
+checking `pages_build_version`. This diagnosis never requests another enablement.
+
 The library exports `createPagesManager`, `pagesSource`, and `createDoctor`;
 see [the read-only diagnosis example](examples/diagnose-repository.js) and
 [the requirement inventory and research](docs/issue-24.md).
@@ -513,7 +524,11 @@ verified API user. A page reading retains the probe, HTTP status and
 `command` for review. Status never executes it. Add `--api-only` with
 `--feature` to suppress all browser access, even with a profile.
 
-After a click timeout, security setters recheck the switch in the same tab.
+For a hidden toggle track, the driver checks the marked button's accessible
+name, availability and current pressed state before one DOM click. If navigation
+interrupts verification, it waits for the document and repeats only the read,
+including the URL and account checks. After a click timeout or interrupted
+dispatch, security setters recheck the switch in the same tab.
 If the requested state is confirmed, JSON includes `reconciled: true`,
 `changed: false` and `changedBy: null`. The state and `verifiedBy` describe
 what was observed. The tool cannot tell who changed it and never repeats
@@ -539,7 +554,10 @@ historical configurations, analysis errors and sibling job failures.
 Use `--prm-profile` only with a trusted, dedicated running PRM profile. Supply
 its Chromium user data directory. The CLI checks saved browser IDs against
 the running browser and can discover a fixed port from the matching profile
-process. It retries attachment once and opens its own background settings
+process. Playwright preserves the existing download and emulation settings.
+Unsupported browser context operations are reported separately from unreachable
+sessions, without printing endpoint details. The CLI retries a stale attachment
+once and opens its own background settings
 tab, even when a matching tab exists. The GitHub API user must match the page.
 If prompted, finish authentication in PRM and rerun the command. The CLI
 does not copy cookies, start PRM or fall back to a different account.
