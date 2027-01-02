@@ -269,3 +269,31 @@ it('confirms a late grouped update in one background tab without attributing the
     'detach',
   ]);
 });
+
+it('preserves browser defaults on every attachment and distinguishes a live CDP rejection', async () => {
+  const shared = registry(securityGitHub(), true);
+  const options = [];
+  const debug = [];
+  const ws = 'ws://127.0.0.1:9000/devtools/browser/private-id';
+  let message;
+  try {
+    await shared.attach(
+      { actor, repo, debug: (line) => debug.push(line) },
+      {
+        resolveEndpoint: () => ws,
+        connect: (endpoint, config) => {
+          options.push(config);
+          throw new Error(
+            `Protocol error (Browser.setDownloadBehavior): Browser context management is not supported. ${endpoint}`
+          );
+        },
+      }
+    );
+  } catch (error) {
+    message = error.message;
+  }
+  expect(options).toEqual([{ noDefaults: true, timeout: 10000 }]);
+  expect(message).toContain('unsupported');
+  expect([message, ...debug].join(' ').includes('private-id')).toBe(false);
+  expect(shared.events).toEqual([]);
+});
