@@ -1,10 +1,26 @@
 import { describe, it, expect } from 'test-anywhere';
-import { workflowRequirements } from '../src/doctor/workflows.js';
+import { localScripts, workflowRequirements } from '../src/doctor/workflows.js';
 import { logRequirements } from '../src/doctor/logs.js';
 
 const workflow = (uses, options = '') =>
   `# uses: github/codeql-action/analyze@v4\non: [push]\njobs:\n  check:\n    steps:\n      - uses: ${uses}@v4\n${options}`;
 describe('doctor workflow evidence', () => {
+  it('finds literal local scripts after interpreter flags in multiline steps', () => {
+    const command = [
+      '# node ignored.js',
+      '  node --throw-deprecation --no-warnings ./scripts/deploy-pages.mjs "$id"',
+      './setup.sh; echo ready',
+      'bash -e scripts/check.sh',
+      'node /tmp/outside.js',
+      'python3 ../outside.py',
+      'node "$SCRIPT"',
+    ].join('\n');
+    expect(localScripts(command)).toEqual([
+      'scripts/deploy-pages.mjs',
+      'setup.sh',
+      'scripts/check.sh',
+    ]);
+  });
   for (const action of [
     'actions/deploy-pages',
     'actions/upload-pages-artifact',

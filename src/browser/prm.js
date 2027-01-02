@@ -52,10 +52,20 @@ export async function attachPrm({
     try {
       const ws = await resolveEndpoint(profile);
       if (ws) {
-        const browser = await connect(ws);
+        // Never apply Playwright's download or emulation defaults to PRM.
+        const browser = await connect(ws, { noDefaults: true, timeout: 10000 });
         return await openSession(browser, url, actor.login, makeCommander);
       }
-    } catch {
+    } catch (error) {
+      if (
+        /Browser\.setDownloadBehavior|browser context management is not supported/i.test(
+          error?.message
+        )
+      ) {
+        throw new CliError(
+          'The live PRM browser rejected an unsupported browser context operation. Check browser and Playwright compatibility.'
+        );
+      }
       // Transport errors may include the private websocket URL.
     }
     if (!attempt) {
@@ -67,9 +77,9 @@ export async function attachPrm({
   );
 }
 
-async function connectBrowser(ws) {
+async function connectBrowser(ws, options) {
   const { chromium } = await import('playwright');
-  return chromium.connectOverCDP(ws, { timeout: 10000 });
+  return chromium.connectOverCDP(ws, options);
 }
 
 async function openSession(browser, url, expectedLogin, makeCommander) {

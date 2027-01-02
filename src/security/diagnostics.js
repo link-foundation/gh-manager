@@ -1,6 +1,8 @@
+import { createPagesManager } from '../pages/manager.js';
 import { pages } from '../github/discovery.js';
 import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
+import { diagnosePages, describePages } from '../doctor/pages.js';
 import { logRequirements } from '../doctor/logs.js';
 
 const rejection =
@@ -143,6 +145,7 @@ async function analysesFor(rest, repo, ref) {
 
 async function workflowReport({
   repo,
+  rest,
   runs,
   baseline,
   latest,
@@ -150,17 +153,34 @@ async function workflowReport({
   analyses,
   tools,
   advanced,
+  readPages,
 }) {
   const { run, path } = latest;
   const failure = failures.find((item) => item.runId === run.id);
   const jobs = latest.jobs ?? (await runs.jobs(repo, run.id).catch(() => []));
-  const summaries = jobs
-    .filter(
-      (job) =>
-        (!job.head_sha || job.head_sha === run.head_sha) &&
-        (!job.run_attempt || job.run_attempt <= run.run_attempt)
-    )
-    .map((job) => describeJob(job, failure, baseline, repo));
+  const summaries = [];
+  for (const job of jobs) {
+    if (
+      (job.head_sha && job.head_sha !== run.head_sha) ||
+      job.run_attempt > run.run_attempt
+    ) {
+      continue;
+    }
+    const summary = describeJob(job, failure, baseline, repo);
+    if (failed(job)) {
+      await diagnosePages({
+        rest,
+        repo,
+        run,
+        path,
+        job,
+        failure,
+        summary,
+        readPages,
+      });
+    }
+    summaries.push(summary);
+  }
   const report = {
     workflow: path,
     runId: run.id,
@@ -209,6 +229,7 @@ export async function diagnostics({
   baseline,
   settings,
   advanced,
+  readPages = () => createPagesManager({ rest }).status(repo),
 }) {
   const relevant = latest.filter(({ run }) => run.head_branch === branch);
   const reports = [];
@@ -227,6 +248,8 @@ export async function diagnostics({
     }
     const report = await workflowReport({
       repo,
+      rest,
+      readPages,
       runs,
       baseline,
       latest: item,
@@ -284,6 +307,7 @@ export function printDiagnostics(log, entry) {
           job.conclusion,
           job.attempt && `attempt ${job.attempt}`,
           job.url,
+          job.pages && describePages(job.pages),
           job.prerequisite,
           job.remedy,
           job.command,

@@ -583,10 +583,7 @@ function inspectSecurityDocument(args) {
   }
 
   const normalize = (value) =>
-    String(value || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
+    (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
   const labelOf = (el) =>
     normalize(
@@ -599,12 +596,8 @@ function inspectSecurityDocument(args) {
   )) {
     const label = (element.innerText || element.textContent || '').trim();
     const text = normalize(label);
-    const container = element.closest(ROWS);
-    if (
-      container &&
-      text &&
-      !wanted.some((entry) => entry.headings.includes(text))
-    ) {
+    const known = wanted.some((entry) => entry.headings.includes(text));
+    if (text && !known && element.closest(ROWS)) {
       wanted.push({
         id: `page-${encodeURIComponent(text)}`,
         label,
@@ -737,9 +730,17 @@ function inspectSecurityDocument(args) {
       return { found: false, reason: 'no-such-control' };
     }
 
+    const track =
+      control.matches('button.ToggleSwitch-track') ||
+      (control.matches('button[aria-pressed]') &&
+        !control.getBoundingClientRect().width);
+    if (track && row.querySelectorAll(CHECKBOXES).length !== 1) {
+      return { found: false, reason: 'ambiguous-switch' };
+    }
     control.setAttribute(attribute, '1');
     return {
       found: true,
+      track,
       text: (control.innerText || '').trim().slice(0, 120),
     };
   };
@@ -751,4 +752,39 @@ function inspectSecurityDocument(args) {
       .map(inspect),
     marked: target ? markControl() : null,
   };
+}
+
+// A background ToggleSwitch track may never become pointer-actionable.
+// Check its current name, availability and direction in the same task as click.
+export function clickSecurityTrack(commander, feature, enabled) {
+  return commander.evaluate({
+    fn: ({ selector, headings, pressed }) => {
+      const targets = document.querySelectorAll(selector);
+      const button = targets[0];
+      if (
+        targets.length !== 1 ||
+        !button.matches('button[aria-pressed]') ||
+        button.closest('[disabled], [aria-disabled="true"], [inert]') ||
+        button.getAttribute('aria-pressed') !== pressed
+      ) {
+        return false;
+      }
+      const ids = button.getAttribute('aria-labelledby')?.trim().split(/\s+/);
+      const name = ids
+        ? ids.map((id) => document.getElementById(id)?.textContent).join(' ')
+        : button.getAttribute('aria-label');
+      if (!headings.includes(name?.trim().replace(/\s+/g, ' ').toLowerCase())) {
+        return false;
+      }
+      button.click();
+      return true;
+    },
+    args: [
+      {
+        selector: MARKED_SELECTOR,
+        headings: feature.headings,
+        pressed: String(!enabled),
+      },
+    ],
+  });
 }

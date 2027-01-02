@@ -115,10 +115,14 @@ export async function workflowFiles(rest, repo, ref) {
   return workflows;
 }
 
-export async function workflowSource(rest, repo, file, ref) {
+export function workflowSource(rest, repo, file, ref) {
+  return repositorySource(rest, repo, ['.github', 'workflows', file], ref);
+}
+
+export async function repositorySource(rest, repo, segments, ref) {
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
   const body = await rest.request(
-    `${repoPath(repo)}/contents/.github/workflows/${encodeURIComponent(file)}${query}`
+    `${repoPath(repo)}/contents/${segments.map(encodeURIComponent).join('/')}${query}`
   );
   if (body?.encoding !== 'base64' || typeof body.content !== 'string') {
     throw new CliError('Unreadable workflow content.');

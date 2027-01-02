@@ -186,3 +186,124 @@ describe('ambiguous security clicks', () => {
     expect(session.visited.length).toBe(2);
   });
 });
+
+const grouped = findSecurityFeature('grouped-security-updates');
+function trackPage({ label = 'title', extra = '', disabled = '' } = {}) {
+  const url = repoSecuritySettingsUrl(repo);
+  const session = createFakeSession({
+    start: url,
+    routes: {
+      [url]: `<html><head><meta name="user-login" content="acme"></head><body>
+        <div class="ControlGroup-item"><span id="title">Grouped security updates</span>
+        <toggle-switch><span>Off</span><button hidden class="ToggleSwitch-track"
+        aria-labelledby="${label}" aria-pressed="false" ${disabled}></button>${extra}</toggle-switch></div>
+        <span id="other">Dependabot alerts</span></body></html>`,
+    },
+  });
+  session.shared = true;
+  session.expectedLogin = 'acme';
+  session.commander.click = () => {
+    throw new Error('Pointer cannot reach hidden track');
+  };
+  return session;
+}
+
+describe('background security switch verification', () => {
+  it('dispatches once to the labelled track and retries only the interrupted read', async () => {
+    const session = trackPage();
+    const evaluate = session.commander.evaluate;
+    let clicks = 0;
+    let interrupted = false;
+    let waits = 0;
+    session.page = {
+      waitForLoadState: (state) => {
+        expect(state).toBe('domcontentloaded');
+        waits++;
+      },
+    };
+    await evaluate({
+      fn: () => {
+        const button = globalThis.document.querySelector('button');
+        button.addEventListener('click', () => {
+          clicks++;
+          button.setAttribute('aria-pressed', 'true');
+        });
+      },
+    });
+    session.commander.evaluate = (options) => {
+      if (clicks && !interrupted) {
+        interrupted = true;
+        throw new Error(
+          'Execution context was destroyed, most likely because of a navigation'
+        );
+      }
+      return evaluate(options);
+    };
+    const result = await setSecurityFeature(session, {
+      repo,
+      log,
+      feature: grouped,
+      enabled: true,
+      settleTimeout: 0,
+    });
+    expect(result).toEqual({ changed: true, reported: 'enabled' });
+    expect(clicks).toBe(1);
+    expect(waits > 0).toBe(true);
+    expect(session.visited.length).toBe(1);
+  });
+
+  for (const options of [
+    { label: 'other' },
+    { disabled: 'aria-disabled="true"' },
+    { extra: '<button aria-pressed="false"></button>' },
+  ]) {
+    it(`refuses an unverified track ${JSON.stringify(options)}`, async () => {
+      const session = trackPage(options);
+      let clicks = 0;
+      await session.commander.evaluate({
+        fn: () => {
+          globalThis.document
+            .querySelector('button')
+            .addEventListener('click', () => clicks++);
+        },
+      });
+      let error;
+      try {
+        await setSecurityFeature(session, {
+          repo,
+          log,
+          feature: grouped,
+          enabled: true,
+          settleTimeout: 0,
+        });
+      } catch (failure) {
+        error = failure;
+      }
+      expect(error.name).toBe('CliError');
+      expect(clicks).toBe(0);
+    });
+  }
+});
+
+it('checks the actor again after navigation interrupts dispatch', async () => {
+  const { session, state } = switchPage();
+  const click = session.commander.click;
+  session.commander.click = async (options) => {
+    await click(options);
+    session.expectedLogin = 'someone-else';
+    throw new Error('Execution context was destroyed');
+  };
+  let failure;
+  try {
+    await setSecurityFeature(session, {
+      repo,
+      feature: graph,
+      enabled: true,
+      log,
+    });
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure.exitCode).toBe(3);
+  expect(state.clicks.length).toBe(1);
+});
