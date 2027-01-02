@@ -105,6 +105,27 @@ describe('Pages deployment evidence', () => {
     }
   });
 
+  it('reads the official action status even when the deployment step is renamed', async () => {
+    const github = fixture({
+      step: 'name: Publish\n        uses: actions/deploy-pages@v5',
+      log: [
+        'Creating Pages deployment with payload:',
+        '"artifact_id": 42,',
+        `"pages_build_version": "${sha}",`,
+        'Creating Pages deployment failed',
+        `Failed to create deployment (status: 404) with build version ${sha}. Ensure GitHub Pages has been enabled: https://github.com/acme/one/settings/pages`,
+      ].join('\n'),
+    });
+    const { job } = await scan(github);
+    expect(job.pages.method).toBe('actions/deploy-pages');
+    expect(job.pages.source).toBe('workflow');
+    expect(job.pages.httpStatus).toBe(404);
+    expect(job.pages.artifacts.map((item) => item.id)).toEqual([42]);
+    expect(job.pages.possibleBuildVersionMismatch).toBe(undefined);
+    expect(job.command).toBe(undefined);
+    expect(github.writes()).toEqual([]);
+  });
+
   it('compares a logged version to the run SHA and withholds raw log content', async () => {
     for (const version of [sha, 'b'.repeat(64)]) {
       const github = fixture({

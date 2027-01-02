@@ -13,20 +13,25 @@ function failureEvidence(lines, job) {
   const step = job.steps?.find(
     (item) => item.conclusion === 'failure' && deployStep.test(item.name)
   );
-  const request =
-    lines.find(
-      ({ text }) =>
-        deploymentPost.test(text) && /\b[45]\d\d\b|error|fail/i.test(text)
-    ) ?? lines.find(({ text }) => deploymentError.test(text));
-  if (!request && !step) {
+  const request = lines.find(
+    ({ text }) =>
+      deploymentPost.test(text) && /\b[45]\d\d\b|error|fail/i.test(text)
+  );
+  const failure = lines.find(({ text }) => deploymentError.test(text));
+  // actions/deploy-pages logs the HTTP status separately from the Pages error.
+  const action = lines.find(({ text }) =>
+    /failed to create deployment \(status: [45]\d\d\)/i.test(text)
+  );
+  if (!request && !step && !failure && !/github pages/i.test(action?.text)) {
     return null;
   }
   const line =
-    request?.text ??
-    lines.find(({ text }) => /failed to create deployment|HTTP 404/i.test(text))
-      ?.text;
-  const status = line
-    ?.replace(/^.*\/pages\/deployments/i, '')
+    request ??
+    action ??
+    failure ??
+    lines.find(({ text }) => /HTTP 404/i.test(text));
+  const status = line?.text
+    .replace(/^.*\/pages\/deployments/i, '')
     .match(/\b([45]\d\d)\b/);
   return {
     deployment: 'failed',
