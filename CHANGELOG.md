@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.3
+
+### Patch Changes
+
+- 5a3afe8: Preserve PRM browser defaults, verify hidden security switches across navigation without repeating clicks, and distinguish failed Pages deployments from source configuration in repository diagnostics.
+
 ## 3.4.2
 
 ### Patch Changes
