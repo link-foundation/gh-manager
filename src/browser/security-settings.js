@@ -20,7 +20,11 @@ import {
   gotoUrl,
   pollFor,
 } from './actions.js';
-import { inspectSecurityRows, readPageState } from './dom.js';
+import {
+  clickSecurityTrack,
+  inspectSecurityRows,
+  readPageState,
+} from './dom.js';
 import {
   SECURITY_CONTROLS,
   SECURITY_LOCK_PHRASES,
@@ -108,6 +112,12 @@ export async function readSecurityFeatures(
   } else if (current !== landed || refresh) {
     await gotoUrl(session, landed);
   }
+  return readAfterNavigation(session, log, () =>
+    readRows(session, { repo, log, feature, landed })
+  );
+}
+
+async function readRows(session, { repo, log, feature, landed }) {
   const state = await checkPage(session, repo);
 
   if (state.notFound) {
@@ -186,28 +196,34 @@ export async function setSecurityFeature(
   }
 
   await checkPage(session, repo);
-  const { timedOut } = await clickMarked(session, {
+  const uncertain = await dispatchSecurityControl(session, {
+    marked,
     label,
-    reconcileTimeout: true,
+    feature,
+    enabled,
   });
-  if (timedOut) {
+  if (uncertain) {
     log.debug(
-      `Click timed out for ${feature.id}. Checking the same tab without retrying.`
+      `Uncertain click for ${feature.id}. Checking the same tab without retrying.`
     );
-    await checkPage(session, repo);
   }
-
+  await waitForDocument(session);
   const { value, accepted } = await pollFor(session, {
-    read: async () => (await inspect(session, null, feature)).rows[feature.id],
+    read: () =>
+      readAfterNavigation(session, log, async () => {
+        await checkPage(session, repo);
+        const result = await inspect(session, null, feature);
+        await checkPage(session, repo);
+        return result.rows[feature.id];
+      }),
     accept: (current) => current?.found && current.state === stateName(enabled),
     timeout: settleTimeout,
   });
 
-  await checkPage(session, repo);
-  if (!timedOut) {
+  if (!uncertain) {
     return { changed: true, reported: value?.found ? value.state : null };
   }
-  return reconcileTimeout(session, {
+  return reconcileClick(session, {
     repo,
     log,
     feature,
@@ -217,7 +233,7 @@ export async function setSecurityFeature(
   });
 }
 
-async function reconcileTimeout(
+async function reconcileClick(
   session,
   { repo, log, feature, enabled, label, confirmed }
 ) {
@@ -237,8 +253,59 @@ async function reconcileTimeout(
     await failWithArtifacts(session, {
       label,
       exitCode: EXIT_CODES.VERIFICATION_FAILED,
-      message: `Click timed out for ${label}. The settings page reports ${reported}. No second click was attempted.`,
+      message: `Could not verify the click for ${label}. The settings page reports ${reported}. No second click was attempted.`,
     });
   }
   return { changed: false, reconciled: true, reported };
+}
+
+function navigationInterrupted(error) {
+  return /execution context was destroyed|cannot find context with specified id/i.test(
+    error?.message
+  );
+}
+
+function waitForDocument(session) {
+  return session.page?.waitForLoadState?.('domcontentloaded', {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
+}
+
+async function readAfterNavigation(session, log, read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (!navigationInterrupted(error)) {
+      throw error;
+    }
+    log.debug(
+      'Security settings navigated. Waiting to repeat the read in the same tab.'
+    );
+    await waitForDocument(session);
+    return read();
+  }
+}
+
+async function dispatchSecurityControl(
+  session,
+  { marked, label, feature, enabled }
+) {
+  try {
+    if (!marked.track) {
+      return (await clickMarked(session, { label, reconcileTimeout: true }))
+        .timedOut;
+    }
+    if (!(await clickSecurityTrack(session.commander, feature, enabled))) {
+      throw new CliError(
+        `Could not verify the marked switch for ${label}. Nothing was clicked.`
+      );
+    }
+    return false;
+  } catch (error) {
+    if (!navigationInterrupted(error)) {
+      throw error;
+    }
+    // Dispatch may already have succeeded. Only the read can be repeated.
+    return true;
+  }
 }
