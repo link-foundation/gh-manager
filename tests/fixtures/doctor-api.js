@@ -4,6 +4,7 @@ import { securityPages } from './github-security-pages.js';
 
 export function doctorApi({
   files = {},
+  artifacts,
   log = '',
   conclusion = 'failure',
   inaccessible = false,
@@ -58,6 +59,9 @@ export function doctorApi({
         })),
       },
     },
+    '/repos/acme/one/actions/runs/1/artifacts': artifacts
+      ? { status: 200, body: { artifacts } }
+      : { status: 403, body: {} },
     ...actionRoutes({ workflows, run, otherFailure, logsMissing, log }),
     '/repos/acme/one/pages': () =>
       pages ? { status: 200, body: pages } : { status: 404, body: {} },

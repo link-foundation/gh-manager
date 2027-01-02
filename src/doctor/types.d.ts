@@ -100,6 +100,22 @@ export interface SecurityJob {
   remedy?: string;
   command?: string;
   uploadRejected?: boolean;
+  pages?: {
+    source: 'workflow' | 'legacy' | 'disabled' | 'unknown';
+    deployment: 'failed';
+    httpStatus?: number;
+    method: 'custom' | 'actions/deploy-pages' | 'unknown';
+    script?: string;
+    possibleBuildVersionMismatch?: boolean;
+    versionEvidence?: 'logged-version' | 'synthesized-hash';
+    /** null when inaccessible, empty when no matching artifact was found. */
+    artifacts: Array<{
+      id: number;
+      name: string;
+      expired: boolean;
+      expiresAt?: string;
+    }> | null;
+  };
 }
 export interface SecurityAnalysis {
   analysisKey: string;

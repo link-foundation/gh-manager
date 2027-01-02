@@ -96,6 +96,15 @@ function parseWorkflow(content, path) {
   return { lineCounter, document, workflow: workflow?.jobs ?? {} };
 }
 
+export function localScripts(command) {
+  const scripts = String(command ?? '').matchAll(
+    /(?:^|\n)\s*(?:(?:bash|sh|node|bun|python3?)\s+(?:--?[\w=.-]+\s+)*)?(?:\.\/)?([\w./-]+\.(?:sh|m?js|cjs|py|ts))\b/g
+  );
+  return [...scripts]
+    .map((match) => match[1])
+    .filter((path) => !path.startsWith('/') && !path.includes('..'));
+}
+
 // Resolve only literal repository-local scripts referenced by parsed run steps.
 export async function wrapperRequirements(files, repos, repo, ref) {
   const paths = new Set();
@@ -103,12 +112,8 @@ export async function wrapperRequirements(files, repos, repo, ref) {
     const jobs = parseDocument(file.content).toJS()?.jobs ?? {};
     for (const job of Object.values(jobs)) {
       for (const step of job.steps ?? []) {
-        for (const match of String(step.run ?? '').matchAll(
-          /(?:^|\n)\s*(?:(?:bash|sh|node|bun|python3?)\s+)?(?:\.\/)?([\w./-]+\.(?:sh|m?js|cjs|py|ts))\b/g
-        )) {
-          if (!match[1].startsWith('/') && !match[1].includes('..')) {
-            paths.add(match[1]);
-          }
+        for (const path of localScripts(step.run)) {
+          paths.add(path);
         }
       }
     }

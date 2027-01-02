@@ -4,6 +4,7 @@ import { repoPath } from '../github/rest.js';
 import { repoSlug } from '../github/repo.js';
 import { findSecurityFeature } from '../security/features.js';
 import { advanced as readAdvanced } from '../security/advanced.js';
+import { createPagesManager } from '../pages/manager.js';
 import { diagnostics } from '../security/diagnostics.js';
 import {
   isWorkflowFile,
@@ -25,9 +26,9 @@ function combine(requirements) {
   return [...findings.values()];
 }
 
-async function readFinding({ finding, advanced, repo, pages, settings }) {
+async function readFinding({ finding, advanced, readPages, settings }) {
   if (finding.setting === 'pages') {
-    const state = await pages.status(repo);
+    const state = await readPages();
     finding.current = state.build_type;
     finding.fixable = true;
   } else if (finding.setting === 'code-scanning') {
@@ -57,6 +58,13 @@ async function readFinding({ finding, advanced, repo, pages, settings }) {
         (status.locked ? 'organization-policy' : 'unknown-state');
     }
   }
+}
+
+// Share one configuration snapshot across deployment and prerequisite checks.
+function pagesReader(repo, manager, rest) {
+  const pages = manager ?? createPagesManager({ rest });
+  let site;
+  return () => (site ??= Promise.resolve().then(() => pages.status(repo)));
 }
 
 export async function inspectRepository(
@@ -154,9 +162,11 @@ export async function inspectRepository(
       item.required === 'disabled'
   );
   const settings = gateway(repo);
+  const readPages = pagesReader(repo, pages, rest);
   if (settings.readStatus) {
     entry.advanced = baseline ?? (await readAdvanced(settings, metadata));
     entry.diagnostics = await diagnostics({
+      readPages,
       repo,
       rest,
       runs,
@@ -182,14 +192,13 @@ export async function inspectRepository(
   return collectFindings(entry, {
     requirements,
     advanced,
-    repo,
-    pages,
+    readPages,
     settings,
   });
 }
 async function collectFindings(
   entry,
-  { requirements, advanced, repo, pages, settings }
+  { requirements, advanced, readPages, settings }
 ) {
   for (const finding of combine(requirements)) {
     try {
@@ -201,7 +210,7 @@ async function collectFindings(
         finding.fixable = existing.condition === 'disabled';
         finding.reason = existing.reason;
       } else {
-        await readFinding({ finding, advanced, repo, pages, settings });
+        await readFinding({ finding, advanced, readPages, settings });
       }
       if (finding.current !== finding.required) {
         entry.findings.push({ ...finding, resolved: false });
