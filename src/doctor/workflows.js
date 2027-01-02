@@ -97,12 +97,24 @@ function parseWorkflow(content, path) {
 }
 
 export function localScripts(command) {
-  const scripts = String(command ?? '').matchAll(
-    /(?:^|\n)\s*(?:(?:bash|sh|node|bun|python3?)\s+(?:--?[\w=.-]+\s+)*)?(?:\.\/)?([\w./-]+\.(?:sh|m?js|cjs|py|ts))\b/g
-  );
-  return [...scripts]
-    .map((match) => match[1])
-    .filter((path) => !path.startsWith('/') && !path.includes('..'));
+  const scripts = [];
+  for (const line of String(command ?? '').split('\n')) {
+    const args = line.trim().split(/\s+/);
+    let index = 0;
+    if (/^(?:bash|sh|node|bun|python3?)$/.test(args[0])) {
+      index++;
+      while (args[index]?.startsWith('-')) {
+        index++;
+      }
+    }
+    const path = args[index]?.match(
+      /^(?:\.\/)?([\w./-]+\.(?:sh|m?js|cjs|py|ts))(?:$|[;|&])/
+    )?.[1];
+    if (path && !path.startsWith('/') && !path.includes('..')) {
+      scripts.push(path);
+    }
+  }
+  return scripts;
 }
 
 // Resolve only literal repository-local scripts referenced by parsed run steps.
